@@ -1170,9 +1170,36 @@
       measurementId: "G-VPT8W9WNHF"
     };
 
-    const app  = initializeApp(firebaseConfig);
+    // Driver sign-in isolation (Step 4, portal). Managers and staff sign in by
+    // email on this origin (portal / admin / handover) in the [DEFAULT] app. The
+    // driver login runs signInAnonymously() and the login() callable, which would
+    // replace that session or overwrite its claims. New driver sessions therefore
+    // live in their own named app ('online-driver'). A driver who is already
+    // signed in on [DEFAULT] (anonymous + agent claims, from before this change)
+    // stays there so their Firestore offline queue is not stranded; they move to
+    // the named app on their next login.
+    const _defaultApp = initializeApp(firebaseConfig);
+    const _driverApp  = initializeApp(firebaseConfig, 'online-driver');
+    const _defAuth = getAuth(_defaultApp);
+    const _drvAuth = getAuth(_driverApp);
+    async function pickDriverApp() {
+      try {
+        await Promise.all([_defAuth.authStateReady(), _drvAuth.authStateReady()]);
+        if (_drvAuth.currentUser) return _driverApp;
+        const u = _defAuth.currentUser;
+        if (u && u.isAnonymous) {
+          const t = await u.getIdTokenResult();
+          if (t.claims && t.claims.role === 'agent') return _defaultApp;
+        }
+      } catch (e) {
+        console.warn('[Bloom Delivery] auth app probe failed; using driver app:', e && e.code);
+      }
+      return _driverApp;
+    }
+    const app  = await pickDriverApp();
     const db   = getFirestore(app);
-    const auth = getAuth(app);
+    const auth = (app === _defaultApp) ? _defAuth : _drvAuth;
+    console.log('[Bloom Delivery] auth app:', app.name);
     const functions = getFunctions(app, 'europe-west1'); // A2: region MUST match the deployed login callable
 
     // SESSION 10 P0-4 — OFFLINE PERSISTENCE

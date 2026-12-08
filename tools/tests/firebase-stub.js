@@ -4,7 +4,7 @@ const docSnap = { exists: () => false, data: () => undefined, id: 'x' };
 export const initializeApp = () => ({});
 // Anonymous user that already carries claims, so restore paths (ensureClaims) proceed.
 const anonUser = { uid: 'anon', isAnonymous: true, getIdToken: async () => 'token', getIdTokenResult: async () => ({ claims: { role: 'staff' } }) };
-export const getAuth = () => ({ currentUser: anonUser, signOut: async () => {} });
+export const getAuth = () => ({ currentUser: anonUser, signOut: async () => {}, authStateReady: async () => {} });
 export const signInAnonymously = async () => ({});
 export const onAuthStateChanged = (a, cb) => { setTimeout(() => cb(anonUser)); return noop; };
 export const signInWithEmailAndPassword = async () => ({ user: anonUser });

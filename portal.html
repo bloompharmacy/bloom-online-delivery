@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bloom Online Manager — Bloom Pharmacy</title>
+<link rel="icon" type="image/png" href="bloom-logo.png">
+<link rel="apple-touch-icon" href="bloom-logo.png">
+<meta name="theme-color" content="#b22025">
+<style>
+  :root{
+    --crimson:#b22025; --crimson-dark:#8e181c; --crimson-tint:#fbe9ea;
+    --ink:#1f2024; --muted:#6b7280; --line:#e6e8eb; --bg:#f4f5f7; --white:#fff;
+    --radius:14px; --shadow:0 6px 24px rgba(17,24,39,.08);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       background:var(--bg);color:var(--ink);min-height:100vh;-webkit-font-smoothing:antialiased}
+  .hidden{display:none!important}
+
+  /* ── Loading ───────────────────────────────────────────────── */
+  #loadingView{display:flex;align-items:center;justify-content:center;min-height:100vh;flex-direction:column;gap:14px}
+  .spinner{width:38px;height:38px;border:3px solid var(--crimson-tint);border-top-color:var(--crimson);
+           border-radius:50%;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* ── Login ─────────────────────────────────────────────────── */
+  #loginView{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+  .login-card{background:var(--white);width:100%;max-width:400px;border-radius:var(--radius);
+              box-shadow:var(--shadow);padding:34px 28px;text-align:center}
+  .brand{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:6px}
+  .brand-mark{width:40px;height:40px;border-radius:10px;background:var(--crimson);color:#fff;
+              display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800}
+  img.brand-mark{background:#fff;object-fit:contain;padding:3px}
+  .brand-name{font-size:20px;font-weight:800;letter-spacing:-.3px}
+  .brand-name span{color:var(--crimson)}
+  .login-sub{color:var(--muted);font-size:13px;margin:4px 0 24px}
+  .field{text-align:left;margin-bottom:14px}
+  .field label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px}
+  .field input{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:10px;font-size:15px;
+               outline:none;transition:border-color .15s,box-shadow .15s}
+  .field input:focus{border-color:var(--crimson);box-shadow:0 0 0 3px var(--crimson-tint)}
+  .btn{width:100%;padding:12px;border:none;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;
+       transition:background .15s,opacity .15s}
+  .btn-primary{background:var(--crimson);color:#fff}
+  .btn-primary:hover{background:var(--crimson-dark)}
+  .btn-primary:disabled{opacity:.6;cursor:default}
+  .link-btn{background:none;border:none;color:var(--crimson);font-size:13px;font-weight:600;cursor:pointer;
+            margin-top:14px;padding:4px}
+  .link-btn:hover{text-decoration:underline}
+  .msg{font-size:13px;margin-top:14px;min-height:18px}
+  .msg.err{color:var(--crimson)}
+  .msg.ok{color:#15803d}
+
+  /* ── Portal ────────────────────────────────────────────────── */
+  .topbar{background:var(--white);border-bottom:1px solid var(--line);padding:14px 18px;
+          display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .topbar .brand{margin:0}
+  .topbar .brand-name{font-size:17px}
+  .topbar .brand-mark{width:34px;height:34px;font-size:18px}
+  .user-wrap{margin-left:auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .user-meta{text-align:right;line-height:1.3}
+  .user-name{font-size:14px;font-weight:700}
+  .user-sub{font-size:12px;color:var(--muted);display:flex;gap:7px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+  .badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;
+         background:var(--crimson-tint);color:var(--crimson-dark);white-space:nowrap}
+  .badge-branch{background:#eef2ff;color:#3730a3}
+  .btn-signout{background:var(--white);border:1px solid var(--line);color:var(--ink);
+               padding:8px 14px;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer}
+  .btn-signout:hover{border-color:var(--crimson);color:var(--crimson)}
+
+  .portal-main{max-width:980px;margin:0 auto;padding:30px 18px 50px}
+  .portal-head{margin-bottom:22px}
+  .portal-head h1{font-size:22px;font-weight:800;letter-spacing:-.4px}
+  .portal-head p{color:var(--muted);font-size:14px;margin-top:4px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px}
+  .card{display:block;background:var(--white);border:1px solid var(--line);border-radius:var(--radius);
+        padding:22px;text-decoration:none;color:inherit;box-shadow:var(--shadow);
+        transition:transform .15s,box-shadow .15s,border-color .15s;position:relative}
+  .card:hover{transform:translateY(-3px);box-shadow:0 12px 30px rgba(17,24,39,.12);border-color:var(--crimson)}
+  .card-ico{width:48px;height:48px;border-radius:12px;background:var(--crimson-tint);color:var(--crimson);
+            display:flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:14px}
+  .card-title{font-size:16px;font-weight:700;display:flex;align-items:center;gap:7px}
+  .card-ext{font-size:12px;color:var(--muted)}
+  .card-desc{font-size:13px;color:var(--muted);margin-top:6px;line-height:1.5}
+
+  .no-access{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);
+             padding:30px;text-align:center;box-shadow:var(--shadow)}
+  .no-access .card-ico{margin:0 auto 14px;background:#fef3c7;color:#b45309}
+  .no-access h2{font-size:17px;font-weight:700;margin-bottom:6px}
+  .no-access p{color:var(--muted);font-size:14px;line-height:1.6}
+
+  @media(max-width:520px){
+    .user-meta{text-align:left}
+    .user-sub{justify-content:flex-start}
+    .topbar{gap:10px}
+  }
+</style>
+</head>
+<body>
+
+<!-- ── LOADING ──────────────────────────────────────────────── -->
+<div id="loadingView">
+  <div class="spinner"></div>
+  <div style="color:var(--muted);font-size:13px">Loading your portal…</div>
+</div>
+
+<!-- ── LOGIN ────────────────────────────────────────────────── -->
+<div id="loginView" class="hidden">
+  <div class="login-card">
+    <div class="brand">
+      <img class="brand-mark" src="bloom-logo.png" alt="Bloom Pharmacy"
+           onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('div'),{className:'brand-mark',textContent:'B'}))">
+      <div class="brand-name">Bloom Online <span>Manager</span></div>
+    </div>
+    <div class="login-sub">Sign in with your Bloom email and password to manage the online store</div>
+    <form id="loginForm" autocomplete="on">
+      <div class="field">
+        <label for="email">Email</label>
+        <input type="email" id="email" placeholder="name@bloom.com.eg" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input type="password" id="password" placeholder="••••••••" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="btn btn-primary" id="signInBtn">Sign In</button>
+    </form>
+    <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
+    <div class="msg" id="loginMsg"></div>
+  </div>
+</div>
+
+<!-- ── PORTAL ───────────────────────────────────────────────── -->
+<div id="portalView" class="hidden">
+  <div class="topbar">
+    <div class="brand">
+      <img class="brand-mark" src="bloom-logo.png" alt="Bloom Pharmacy"
+           onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('div'),{className:'brand-mark',textContent:'B'}))">
+      <div class="brand-name">Bloom Online <span>Manager</span></div>
+    </div>
+    <div class="user-wrap">
+      <div class="user-meta">
+        <div class="user-name" id="uName">—</div>
+        <div class="user-sub">
+          <span class="badge" id="uRole">—</span>
+          <span class="badge badge-branch" id="uBranch">—</span>
+        </div>
+      </div>
+      <button class="btn-signout" id="signOutBtn">Sign Out</button>
+    </div>
+  </div>
+  <div class="portal-main">
+    <div class="portal-head">
+      <h1>Your Apps</h1>
+      <p>Choose a system to open. Your access is based on your Bloom role.</p>
+    </div>
+    <div class="cards" id="cards"></div>
+  </div>
+</div>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendPasswordResetEmail }
+  from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+
+// Same Firebase project as the online admin.html / handover.html / delivery.html
+// (bloom-online-delivery). No secondary 'delivery-sso' app: the online store has
+// no CC (care) app to hand a session to.
+const app = initializeApp({
+  apiKey: "AIzaSyBnotQTRCsolWRY8OkQUjb68RV6N-alZg4",
+  authDomain: "bloom-online-delivery.firebaseapp.com",
+  projectId: "bloom-online-delivery",
+  storageBucket: "bloom-online-delivery.firebasestorage.app",
+  messagingSenderId: "1083336380275",
+  appId: "1:1083336380275:web:a8e80a8e4de6e6a40ebf06",
+  measurementId: "G-VPT8W9WNHF"
+});
+const auth = getAuth(app);
+
+// Scoped storage clearing. The branches system shares this origin
+// (bloompharmacy.github.io) and keeps its own sessions (bloom_ms, bloom_hs,
+// bloom_ho, bloomDeliveryAgent, ...). The online portal only ever removes the
+// online apps' keys, which all start with bloom_os_.
+const OS_PREFIX = 'bloom_os_';
+function clearOnlineSessions() {
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      const keys = [];
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (k && k.startsWith(OS_PREFIX)) keys.push(k);
+      }
+      keys.forEach(k => store.removeItem(k));
+    } catch (_) {}
+  }
+}
+
+const $ = id => document.getElementById(id);
+const show = v => ['loadingView','loginView','portalView'].forEach(x => $(x).classList.toggle('hidden', x !== v));
+
+// ── Role config ──────────────────────────────────────────────
+// Card catalogue keyed by role. External links open in a new tab.
+// Inline SVGs use stroke="currentColor" so they inherit the crimson .card-ico color.
+const ICO_TRUCK = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h11v9H3z"/><path d="M14 9h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></svg>';
+const ICO_BOX   = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>';
+const ICO_BIKE  = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17" r="3"/><circle cx="18.5" cy="17" r="3"/><path d="M5.5 17l4-7h5l4 7"/><path d="M9.5 10L8 6H6"/><path d="M14.5 10l1.5-4h2.5"/></svg>';
+
+const CARDS = {
+  deliveryAdmin: { title:'Online Delivery Manager', ico:ICO_TRUCK, href:'./admin.html',
+                   desc:'Online orders, drivers, payout matrix and reporting dashboard.' },
+  handover:      { title:'Online Handover', ico:ICO_BOX, href:'./handover.html',
+                   desc:'Scan Shopify orders and hand them over to drivers.' },
+  delivery:      { title:'Online Delivery', ico:ICO_BIKE, href:'./delivery.html',
+                   desc:'Driver app: assigned orders, delivery status and settlement.' }
+};
+
+const ROLE_APPS = {
+  super_admin: ['deliveryAdmin','handover','delivery'],
+  store_admin: ['deliveryAdmin','handover','delivery'],
+  staff:       ['handover','delivery']
+};
+const ROLE_LABEL = { super_admin:'Super Admin', store_admin:'Store Manager', staff:'Staff' };
+
+// ── Render the portal from the user's claims ─────────────────
+function renderPortal(user, claims) {
+  const role    = String(claims.role || '').trim();
+  const storeId = claims.store_id || '';
+  const name    = claims.name || user.displayName || (user.email ? user.email.split('@')[0] : 'Bloom user');
+
+  $('uName').textContent   = name;
+  $('uRole').textContent   = ROLE_LABEL[role] || (role || 'No role');
+  $('uBranch').textContent = (storeId === '*' || role === 'super_admin') ? 'All Stores'
+                            : (storeId === 'Online' ? 'Online Store' : (storeId || '—'));
+
+  const appKeys = ROLE_APPS[role];
+  const wrap = $('cards');
+  if (!appKeys || appKeys.length === 0) {
+    wrap.innerHTML = `
+      <div class="no-access">
+        <div class="card-ico">🔒</div>
+        <h2>No portal access</h2>
+        <p>Your account (${role ? 'role: ' + escapeHtml(role) : 'no role assigned'}) is not set up for the
+           Bloom Online Manager. If you believe this is a mistake, contact your Bloom administrator.</p>
+      </div>`;
+  } else {
+    wrap.innerHTML = appKeys.map(k => {
+      const c = CARDS[k];
+      const attrs = ''; // all apps open in the SAME tab (they share this sign-in)
+      return `<a class="card" href="${c.href}"${attrs}>
+        <div class="card-ico">${c.ico}</div>
+        <div class="card-title">${escapeHtml(c.title)}</div>
+        <div class="card-desc">${escapeHtml(c.desc)}</div>
+      </a>`;
+    }).join('');
+  }
+  show('portalView');
+}
+
+function escapeHtml(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g,
+    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ── Auth lifecycle ───────────────────────────────────────────
+onAuthStateChanged(auth, async (user) => {
+  // An anonymous baseline session (set by admin/handover/delivery on this origin)
+  // carries no role claim — treat it exactly like signed-out and show the login
+  // form, never the "No portal access" message.
+  if (!user || user.isAnonymous) { show('loginView'); return; }
+  try {
+    const res = await user.getIdTokenResult(true); // fresh claims (post-provisioning safe)
+    renderPortal(user, res.claims || {});
+  } catch (e) {
+    console.error('[portal] claims read failed:', e);
+    showLoginMsg('Could not load your account. Please sign in again.', 'err');
+    try { await signOut(auth); } catch(_) {}
+    show('loginView');
+  }
+});
+
+function showLoginMsg(text, kind){
+  const el = $('loginMsg');
+  el.textContent = text;
+  el.className = 'msg ' + (kind || '');
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = ($('email').value || '').trim();
+  const pw    = ($('password').value || '').trim();
+  showLoginMsg('', '');
+  if (!email || !pw) { showLoginMsg('Enter your email and password.', 'err'); return; }
+  const btn = $('signInBtn');
+  btn.disabled = true; btn.textContent = 'Signing in…';
+  try {
+    // Account-switch hygiene: wipe any online app session the PREVIOUS user left
+    // (bloom_os_hs / bloom_os_ho / bloom_os_ms / bloom_os_agent, …) BEFORE a new
+    // user's session is established, so the online apps can never restore the
+    // prior user's cached screen. Branches keys on this origin are left alone.
+    // Firebase Auth state lives in IndexedDB, so this does not disturb the sign-in.
+    clearOnlineSessions();
+    await signInWithEmailAndPassword(auth, email, pw);
+    // onAuthStateChanged (on [DEFAULT]) renders the cards from here.
+  } catch (err) {
+    const code = (err && err.code) || '';
+    const msg = (code === 'auth/invalid-credential' || code === 'auth/wrong-password' ||
+                 code === 'auth/user-not-found' || code === 'auth/invalid-email')
+      ? 'Incorrect email or password.'
+      : (code === 'auth/too-many-requests')
+        ? 'Too many attempts. Try again later or reset your password.'
+        : 'Sign-in failed. Please try again.';
+    showLoginMsg(msg, 'err');
+    btn.disabled = false; btn.textContent = 'Sign In';
+  }
+});
+
+$('forgotBtn').addEventListener('click', async () => {
+  const email = ($('email').value || '').trim();
+  showLoginMsg('', '');
+  if (!email) { showLoginMsg('Enter your email above first, then tap “Forgot password?”.', 'err'); return; }
+  try {
+    await sendPasswordResetEmail(auth, email);
+    showLoginMsg('If that email has an account, a reset link is on its way.', 'ok');
+  } catch (e) {
+    // Never reveal whether an email is registered.
+    showLoginMsg('If that email has an account, a reset link is on its way.', 'ok');
+  }
+});
+
+$('signOutBtn').addEventListener('click', async () => {
+  try { await signOut(auth); } catch(_) {}
+  // Drop every cached online app session so the next user (or a return to the
+  // online apps in this browser) starts clean. Only bloom_os_* keys are removed;
+  // the branches system's sessions on this origin are not touched.
+  clearOnlineSessions();
+  $('email').value = ''; $('password').value = '';
+  showLoginMsg('', '');
+  show('loginView');
+});
+
+console.log('[Bloom Online Manager] Build: 2026-12-09 — v1 (online portal)');
+</script>
+</body>
+</html>
