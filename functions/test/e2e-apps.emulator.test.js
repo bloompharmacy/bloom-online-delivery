@@ -37,6 +37,7 @@ function rewrite(html) {
     .replace(/getFirestore, doc,/, "connectFirestoreEmulator, getFirestore, doc,")
     .replace(/import \{ getFunctions,/g, "import { connectFunctionsEmulator, getFunctions,")
     .replace(/(const auth\s*=\s*getAuth\(app\);)/, "$1 connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });")
+    .replace(/(const (_defAuth|_drvAuth)\s*=\s*getAuth\(\w+\);)/g, "$1 connectAuthEmulator($2, 'http://127.0.0.1:9099', { disableWarnings: true });")
     .replace(/(const db\s*=\s*getFirestore\(app\);)/, "$1 connectFirestoreEmulator(db, '127.0.0.1', 8080);")
     .replace(/(const functions = getFunctions\(app, 'europe-west1'\);)/, "$1 connectFunctionsEmulator(functions, '127.0.0.1', 5001);");
 }
@@ -50,7 +51,11 @@ async function newPage(browser, seed) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => d.accept().catch(() => {}));
-  page.on("console", (m) => { if (m.text().includes("[Bloom Delivery] Build:")) page.evaluate(() => { window.__bloomReady = true; }).catch(() => {}); });
+  page.on("console", (m) => {
+    const t = m.text();
+    if (t.includes("[Bloom Delivery] Build:")) page.evaluate(() => { window.__bloomReady = true; }).catch(() => {});
+    const a = t.match(/\[Bloom Delivery\] auth app: (\S+)/); if (a) page.__authApp = a[1];
+  });
   await ctx.route("**/*", (r) => {
     const u = r.request().url();
     if (u.startsWith(ORIGIN)) {
@@ -211,8 +216,8 @@ async function seed() {
     const {ctx, page} = await newPage(browser, {bloomDeliveryAgent: {user: {agent_id: "DRV1", name: "Driver One", store_id: "Online"}, savedAt: Date.now()}, bloom_agent_qa: {agent_id: "DRV1", passcode: "7001"}});
     await page.goto(ORIGIN + "delivery.html");
     ok(await waitFor(() => page.evaluate(() => document.getElementById("assigned-orders-list").innerText.includes("Sara Ali"))), "delivery: legacy session restored with claims (no re-login)");
-    const c = await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return (await m.getAuth().currentUser.getIdTokenResult()).claims; });
-    ok(c.role === "agent" && c.agent_id === "DRV1", "delivery: restored session carries agent claims");
+    const c = await page.evaluate(async () => { const a = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js"); const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return (await m.getAuth(a.getApp("online-driver")).currentUser.getIdTokenResult()).claims; });
+    ok(c.role === "agent" && c.agent_id === "DRV1", "delivery: restored session carries agent claims (driver app)");
     await ctx.close();
   }
   {
@@ -268,6 +273,81 @@ async function seed() {
     await page.evaluate(() => localStorage.setItem("bloom_os_ms", JSON.stringify({passcode: "2222", username: "os.mgr", store_id: "Online", role: "store_admin", email: "mgr@bloom.test", uid: "someone-else"})));
     await page.reload();
     ok(await waitFor(async () => JSON.parse((await ls(page)).bloom_os_ms || "{}").passcode === "1111"), "admin: stale cached session discarded, rebuilt for the signed-in user");
+    await ctx.close();
+  }
+
+  // ---------------- PORTAL (Bloom Online Manager) ----------------
+  const BRANCH_KEYS = {bloom_ms: {passcode: "b1", store_id: "WN01"}, bloom_hs: {passcode: "b2", store_id: "WN01"}, bloomDeliveryAgent: {user: {agent_id: "B9"}}};
+  const cardTitles = (p) => p.evaluate(() => [...document.querySelectorAll("#cards .card-title")].map((e) => e.textContent.trim()));
+  async function portalLogin(page, email) {
+    await page.goto(ORIGIN + "portal.html");
+    await waitFor(() => visible(page, "#loginForm"));
+    await page.fill("#email", email);
+    await page.fill("#password", "pass1234");
+    await page.click("#signInBtn");
+    return waitFor(() => visible(page, "#cards"));
+  }
+  {
+    const {ctx, page, errors} = await newPage(browser, {...BRANCH_KEYS, bloom_os_hs: {passcode: "old", store_id: "Online"}, bloom_os_ms: {passcode: "old"}, bloom_os_agent: {user: {agent_id: "OLD"}}});
+    ok(await portalLogin(page, "mgr@bloom.test"), "portal: manager email login shows the apps");
+    ok(JSON.stringify(await cardTitles(page)) === JSON.stringify(["Online Delivery Manager", "Online Handover", "Online Delivery"]), "portal: store_admin sees all 3 online apps");
+    const title = await page.title(); const body = await page.evaluate(() => document.body.innerText);
+    ok(title.startsWith("Bloom Online Manager") && !/customer care/i.test(body), "portal: named Bloom Online Manager, no Customer Care");
+    const s = await ls(page);
+    ok(!s.bloom_os_hs && !s.bloom_os_ms && !s.bloom_os_agent, "portal: sign-in clears the previous user's bloom_os_* sessions");
+    ok(s.bloom_ms && s.bloom_hs && s.bloomDeliveryAgent, "portal: branches sessions on the same origin are untouched");
+    // Open the handover app from the portal: claims auto-login, no passcode
+    await page.click("#cards a[href='./handover.html']");
+    ok(await waitFor(async () => JSON.parse((await ls(page)).bloom_os_hs || "{}").passcode === "2222"), "portal → handover: auto-login from the portal sign-in");
+    // Open the driver app: its login must not replace the manager's sign-in
+    await page.goto(ORIGIN + "delivery.html");
+    await ready(page, "delivery.html");
+    ok(page.__authApp === "online-driver", "portal → delivery: driver session runs in its own auth app");
+    await page.fill("#login-passcode", "7001");
+    await page.click("#btn-login");
+    ok(await waitFor(async () => !!JSON.parse((await ls(page)).bloom_os_agent || "null")), "portal → delivery: driver can log in");
+    await page.goto(ORIGIN + "portal.html");
+    ok(await waitFor(() => visible(page, "#cards")) && (await cardTitles(page)).length === 3, "portal: manager still signed in after a driver login on the same device");
+    const mc = await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return (await m.getAuth().currentUser.getIdTokenResult(true)).claims; });
+    ok(mc.role === "store_admin" && mc.passcode === "2222", "portal: manager claims not overwritten by the driver login");
+    await page.click("#signOutBtn");
+    await waitFor(() => visible(page, "#loginForm"));
+    const s2 = await ls(page);
+    ok(!Object.keys(s2).some((k) => k.startsWith("bloom_os_")) && s2.bloom_ms && s2.bloomDeliveryAgent, "portal: sign-out clears only bloom_os_* keys");
+    ok(errors.length === 0, "portal: no page errors " + errors.join(" | "));
+    await ctx.close();
+  }
+  {
+    const {ctx, page} = await newPage(browser);
+    ok(await portalLogin(page, "staff1@bloom.test"), "portal: staff email login");
+    ok(JSON.stringify(await cardTitles(page)) === JSON.stringify(["Online Handover", "Online Delivery"]), "portal: staff sees Online Handover + Online Delivery only");
+    await ctx.close();
+  }
+  {
+    const {ctx, page} = await newPage(browser);
+    await page.goto(ORIGIN + "portal.html");
+    await page.fill("#email", "mgr@bloom.test"); await page.fill("#password", "wrong-pass");
+    await page.click("#signInBtn");
+    ok(await waitFor(() => page.evaluate(() => /incorrect/i.test(document.getElementById("loginMsg").textContent))), "portal: wrong password rejected");
+    await ctx.close();
+  }
+  {
+    // A driver already signed in on the default app (pre-Step-4) stays there,
+    // so a pending Firestore offline queue is not stranded.
+    const {ctx, page} = await newPage(browser);
+    await page.goto(ORIGIN + "handover.html");
+    await ready(page, "handover.html");
+    await page.evaluate(async () => {
+      const a = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js");
+      const f = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js");
+      const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js");
+      await f.httpsCallable(f.getFunctions(a.getApp(), "europe-west1"), "login")({kind: "agent", secret: "7001"});
+      await m.getAuth().currentUser.getIdToken(true);
+      localStorage.setItem("bloom_os_agent", JSON.stringify({user: {agent_id: "DRV1", name: "Driver One", store_id: "Online"}, savedAt: Date.now()}));
+      localStorage.setItem("bloom_os_agent_qa", JSON.stringify({agent_id: "DRV1", passcode: "7001"}));
+    });
+    await page.goto(ORIGIN + "delivery.html");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("assigned-orders-list").innerText.includes("Sara Ali"))) && page.__authApp === "[DEFAULT]", "delivery: existing default-app driver session kept (offline queue safe)");
     await ctx.close();
   }
 
