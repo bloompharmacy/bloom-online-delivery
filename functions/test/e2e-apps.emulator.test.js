@@ -1,0 +1,277 @@
+/**
+ * Browser end-to-end test: the three real app pages (handover, delivery, admin)
+ * running against the Firebase emulators with the deployed callables.
+ *
+ *   cd functions && npm ci && npm run build && cd ..
+ *   firebase emulators:exec --project demo-bloom-online --only auth,firestore,functions \
+ *     "node functions/test/e2e-apps.emulator.test.js"
+ *
+ * Needs Playwright + Chromium. The Firebase web SDK (10.12.0) is served from
+ * WEB_SDK_DIR (default /tmp/websdk/node_modules/firebase) instead of the gstatic CDN, and each page is
+ * rewritten on the fly to point at the emulators and the demo project, so this
+ * can never touch the real `bloom-online-delivery` project.
+ */
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const {chromium} = require("playwright");
+const admin = require("firebase-admin");
+
+const PROJECT = process.env.GCLOUD_PROJECT || "demo-bloom-online";
+const ROOT = path.join(__dirname, "..", "..");
+// Same version the pages load. Install once: npm i --prefix /tmp/websdk firebase@10.12.0
+const SDK = process.env.WEB_SDK_DIR || "/tmp/websdk/node_modules/firebase";
+if (!fs.existsSync(path.join(SDK, "firebase-app.js"))) { console.error("Missing web SDK 10.12.0 at " + SDK + " (npm i --prefix /tmp/websdk firebase@10.12.0)"); process.exit(1); }
+const ORIGIN = "http://127.0.0.1:5500/bloom-online-delivery/"; // loopback page → loopback emulators (no private-network block)
+
+admin.initializeApp({projectId: PROJECT});
+const db = admin.firestore();
+
+let fails = 0, n = 0;
+const ok = (c, m) => { n++; console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
+
+function rewrite(html) {
+  return html
+    .replace(/projectId: "bloom-online-delivery"/g, `projectId: "${PROJECT}"`)
+    .replace(/import \{ getAuth,/g, "import { connectAuthEmulator, getAuth,")
+    .replace(/getFirestore, doc,/, "connectFirestoreEmulator, getFirestore, doc,")
+    .replace(/import \{ getFunctions,/g, "import { connectFunctionsEmulator, getFunctions,")
+    .replace(/(const auth\s*=\s*getAuth\(app\);)/, "$1 connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });")
+    .replace(/(const db\s*=\s*getFirestore\(app\);)/, "$1 connectFirestoreEmulator(db, '127.0.0.1', 8080);")
+    .replace(/(const functions = getFunctions\(app, 'europe-west1'\);)/, "$1 connectFunctionsEmulator(functions, '127.0.0.1', 5001);");
+}
+
+const STUB_SWAL = "window.Swal={fire:async()=>({isConfirmed:true}),mixin(){return this},close(){},showLoading(){},isVisible:()=>false};";
+const STUB_CHART = "window.Chart=function(){return{destroy(){},update(){},data:{datasets:[]},options:{}}};window.Chart.register=function(){};";
+
+async function newPage(browser, seed) {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => d.accept().catch(() => {}));
+  page.on("console", (m) => { if (m.text().includes("[Bloom Delivery] Build:")) page.evaluate(() => { window.__bloomReady = true; }).catch(() => {}); });
+  await ctx.route("**/*", (r) => {
+    const u = r.request().url();
+    if (u.startsWith(ORIGIN)) {
+      const f = path.join(ROOT, u.slice(ORIGIN.length).split("?")[0].split("#")[0]);
+      if (!fs.existsSync(f)) return r.fulfill({status: 404, body: ""});
+      const body = f.endsWith(".html") ? rewrite(fs.readFileSync(f, "utf8")) : fs.readFileSync(f);
+      return r.fulfill({body, contentType: f.endsWith(".html") ? "text/html" : undefined});
+    }
+    const m = u.match(/gstatic\.com\/firebasejs\/[^/]+\/(firebase-[a-z-]+\.js)/);
+    if (m) return r.fulfill({body: fs.readFileSync(path.join(SDK, m[1])), contentType: "text/javascript"});
+    if (u.startsWith("http://127.0.0.1:")) return r.continue();
+    if (u.includes("sweetalert2")) return r.fulfill({body: STUB_SWAL, contentType: "text/javascript"});
+    if (u.includes("chart.js")) return r.fulfill({body: STUB_CHART, contentType: "text/javascript"});
+    if (/\.js|jsdelivr|unpkg/.test(u)) return r.fulfill({body: "", contentType: "text/javascript"});
+    return r.fulfill({body: "", contentType: "text/css"});
+  });
+  if (seed) {
+    await ctx.addInitScript((s) => {
+      if (sessionStorage.getItem("_seeded")) return;
+      sessionStorage.setItem("_seeded", "1");
+      for (const [k, v] of Object.entries(s)) localStorage.setItem(k, typeof v === "string" ? v : JSON.stringify(v));
+    }, seed);
+  }
+  return {ctx, page, errors};
+}
+const ls = (p) => p.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+const visible = (p, sel) => p.evaluate((s) => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== "none" && e.offsetParent !== null; }, sel);
+// The apps attach their listeners only after top-level awaits (persistence,
+// auth settle, anonymous sign-in), so wait until each page is really ready.
+async function ready(page, file) {
+  if (file === "handover.html") await page.waitForFunction(() => !!document.getElementById("h-from").value, null, {timeout: 20000});
+  else if (file === "delivery.html") await page.waitForFunction(() => window.__bloomReady === true, null, {timeout: 20000}).catch(() => {});
+  await page.waitForTimeout(file === "admin.html" ? 3000 : 800);
+}
+async function waitFor(fn, ms = 20000) {
+  const t = Date.now();
+  while (Date.now() - t < ms) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 250)); }
+  return false;
+}
+
+async function seed() {
+  const b = db.batch();
+  b.set(db.doc("users/2222"), {username: "os.mgr", display_name: "OS Manager", role: "store_admin", store_id: "Online", store_name: "Online", status: "active", email: "mgr@bloom.test"});
+  b.set(db.doc("users/u_staff"), {username: "staff1", role: "staff", store_id: "Online", status: "active", passcode: "3333", email: "staff1@bloom.test"});
+  b.set(db.doc("users/5555"), {username: "noemail", role: "staff", store_id: "Online", status: "active"});
+  b.set(db.doc("users/1111"), {username: "sa", role: "super_admin", store_id: "*", status: "active", email: "sa@bloom.test"});
+  b.set(db.doc("agents/DRV1"), {agent_id: "DRV1", name: "Driver One", store_id: "Online", status: "active", passcode: "7001", password: "7001"});
+  b.set(db.doc("agent_secrets/DRV1"), {agent_id: "DRV1", store_id: "Online", password: "7001"});
+  b.set(db.doc("stores/Online"), {name: "Online", status: "active"});
+  b.set(db.doc("orders/6784571605300"), {shopifyOrderName: "#B260136718", total_price: "350.00", financial_status: "pending",
+    customer: {first_name: "Sara", last_name: "Ali", phone: "01000000000"}, shipping_address: {address1: "12 Nile St", city: "Cairo"}, line_items: [{}, {}]});
+  await b.commit();
+  // Email/password identities with claims, as provisionUserAuth would mint them.
+  for (const [pc, email, role, store] of [["2222", "mgr@bloom.test", "store_admin", "Online"], ["u_staff", "staff1@bloom.test", "staff", "Online"], ["1111", "sa@bloom.test", "super_admin", "*"]]) {
+    const u = await admin.auth().createUser({email, password: "pass1234"});
+    await admin.auth().setCustomUserClaims(u.uid, {role, store_id: store, user_id: pc, passcode: pc});
+    await db.doc(`users/${pc}`).set({uid: u.uid}, {merge: true});
+  }
+}
+
+(async () => {
+  await seed();
+  // The page is served from a routed origin; let it reach the local emulators.
+  const browser = await chromium.launch({args: ["--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessRespectPreflightResults"]});
+
+  // ---------------- HANDOVER ----------------
+  {
+    const {ctx, page, errors} = await newPage(browser, {bloom_hs: {passcode: "9", username: "branch", store_id: "WN01", role: "staff"}, bloom_ho: [{order_id: "1"}]});
+    await page.goto(ORIGIN + "handover.html");
+    await ready(page, "handover.html");
+    ok(await visible(page, "#login-email") && await visible(page, "#btn-forgot"), "handover: email + forgot-password on the login screen");
+    await page.fill("#passcode-input", "3333");
+    await page.click("#unlock-btn");
+    ok(await waitFor(() => visible(page, "#main-app")), "handover: passcode login (passcode field) through login() opens the app");
+    let s = await ls(page);
+    const hs = JSON.parse(s.bloom_os_hs || "{}");
+    ok(hs.passcode === "u_staff" && hs.store_id === "Online" && hs.loginTs > 0, "handover: session uses resolved doc id, store 'Online', 60-min clock");
+    const claims = await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); const t = await m.getAuth().currentUser.getIdTokenResult(); return t.claims; });
+    ok(claims.role === "staff" && claims.passcode === "u_staff", "handover: token carries the minted claims");
+
+    // Shopify scan → handover path
+    await page.fill("#order-id-input", "260136718");
+    await page.selectOption("#zone-select", {index: 1});
+    await page.click("#btn-add");
+    await page.waitForTimeout(300);
+    await page.selectOption("#agent-select", "DRV1");
+    await page.click("#btn-submit");
+    const today = new Date().toISOString().split("T")[0];
+    ok(await waitFor(async () => (await db.doc(`handover_log/260136718_${today}`).get()).exists), "handover: Complete Handover writes handover_log");
+    const h = (await db.doc(`handover_log/260136718_${today}`).get()).data() || {};
+    ok(h.store_id === "Online" && h.agent_id === "DRV1" && h.status === "Handed Over" && !!h.zone_name, "handover: payload unchanged (store Online, driver, route, Handed Over)");
+    ok((await db.doc(`order_index/260136718_${today}`).get()).exists, "handover: order_index written");
+
+    await page.click("#logout-btn");
+    await page.waitForTimeout(500);
+    s = await ls(page);
+    ok(!s.bloom_os_hs && !!s.bloom_hs && !!s.bloom_ho, "handover logout: own session cleared, branch keys untouched");
+    ok(await visible(page, "#login-screen"), "handover logout: back to login");
+
+    // Email login
+    await page.fill("#login-email", "staff1@bloom.test");
+    await page.fill("#login-password", "pass1234");
+    await page.click("#btn-login-email");
+    ok(await waitFor(() => visible(page, "#main-app")), "handover: email/password login opens the app");
+    s = await ls(page);
+    ok(JSON.parse(s.bloom_os_hs || "{}").auth_method === "email", "handover: email session recorded");
+    // reload: seamless restore
+    await page.reload();
+    ok(await waitFor(() => visible(page, "#main-app")), "handover: email session restores after reload");
+    ok(errors.length === 0, "handover: no page errors " + errors.join(" | "));
+    await ctx.close();
+  }
+  {
+    // Enroll prompt for a passcode-only account
+    const {ctx, page} = await newPage(browser);
+    await page.goto(ORIGIN + "handover.html");
+    await ready(page, "handover.html");
+    await page.fill("#passcode-input", "5555");
+    await page.click("#unlock-btn");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("enroll-overlay").classList.contains("show"))), "handover: passcode-only account is offered email enrollment");
+    await page.fill("#enroll-email", "noemail@bloom.test");
+    await page.fill("#enroll-password", "secret12");
+    await page.fill("#enroll-password2", "secret12");
+    await page.click("#enroll-save");
+    ok(await waitFor(async () => ((await db.doc("users/5555").get()).data() || {}).email === "noemail@bloom.test"), "handover: self-enroll binds the email");
+    // Heartbeat: deactivate while logged in
+    await db.doc("users/5555").set({status: "inactive"}, {merge: true});
+    ok(await waitFor(() => visible(page, "#login-screen")), "handover: deactivation forces logout");
+    await ctx.close();
+  }
+  {
+    // Wrong passcode
+    const {ctx, page} = await newPage(browser);
+    await page.goto(ORIGIN + "handover.html");
+    await ready(page, "handover.html");
+    await page.fill("#passcode-input", "0000");
+    await page.click("#unlock-btn");
+    ok(await waitFor(() => visible(page, "#login-error")), "handover: wrong passcode shows an error");
+    await ctx.close();
+  }
+
+  // ---------------- DELIVERY ----------------
+  {
+    const {ctx, page, errors} = await newPage(browser);
+    await page.goto(ORIGIN + "delivery.html");
+    await ready(page, "delivery.html");
+    await page.fill("#login-passcode", "7001");
+    await page.click("#btn-login");
+    ok(await waitFor(async () => !!JSON.parse((await ls(page)).bloom_os_agent || "null")), "delivery: passcode login via login() (agent_secrets)");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("assigned-orders-list").innerText.includes("Sara Ali"))), "delivery: assigned order hydrated from Shopify orders (customer name)");
+    const txt = await page.evaluate(() => document.getElementById("assigned-orders-list").innerText);
+    ok(txt.includes("350.00") && txt.includes("12 Nile St"), "delivery: Shopify total + address shown");
+    ok(errors.length === 0, "delivery: no page errors " + errors.join(" | "));
+    await ctx.close();
+  }
+  {
+    // Restore a legacy (pre-parity) session: migrate keys, re-mint claims from quick-auth
+    const {ctx, page} = await newPage(browser, {bloomDeliveryAgent: {user: {agent_id: "DRV1", name: "Driver One", store_id: "Online"}, savedAt: Date.now()}, bloom_agent_qa: {agent_id: "DRV1", passcode: "7001"}});
+    await page.goto(ORIGIN + "delivery.html");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("assigned-orders-list").innerText.includes("Sara Ali"))), "delivery: legacy session restored with claims (no re-login)");
+    const c = await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return (await m.getAuth().currentUser.getIdTokenResult()).claims; });
+    ok(c.role === "agent" && c.agent_id === "DRV1", "delivery: restored session carries agent claims");
+    await ctx.close();
+  }
+  {
+    // GAP 2: session without quick-auth while online → back to login
+    const {ctx, page} = await newPage(browser, {bloom_os_agent: {user: {agent_id: "DRV1", name: "Driver One", store_id: "Online"}, savedAt: Date.now()}});
+    await page.goto(ORIGIN + "delivery.html");
+    ok(await waitFor(async () => !(await ls(page)).bloom_os_agent), "delivery: GAP 2 — unverifiable restored session falls back to login");
+    await ctx.close();
+  }
+
+  // ---------------- ADMIN ----------------
+  {
+    const {ctx, page} = await newPage(browser);
+    await page.goto(ORIGIN + "admin.html");
+    await ready(page, "admin.html");
+    ok(await visible(page, "#login-email"), "admin: email login on the login screen");
+    await page.fill("#login-passcode", "2222");
+    await page.click("#btn-login");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("view-app").classList.contains("active"))), "admin: passcode login via login() opens the dashboard");
+    const s = JSON.parse((await ls(page)).bloom_os_ms || "{}");
+    ok(s.passcode === "2222" && s.role === "store_admin" && s.auth_method === "passcode", "admin: session stored under bloom_os_ms");
+
+    // Create a driver through the UI → createAgent
+    await page.evaluate(() => { location.hash = ""; document.querySelector('[data-tab="agents"]').click(); });
+    await page.waitForTimeout(800);
+    await page.click("#btn-add-agent");
+    await page.fill("#agent-id", "DRV2");
+    await page.fill("#agent-name", "Driver Two");
+    await page.fill("#agent-passcode", "7002");
+    await page.click("#btn-save-agent");
+    ok(await waitFor(async () => (await db.doc("agent_secrets/DRV2").get()).exists), "admin: Add Driver goes through createAgent (secret stored server-side)");
+    const prof = (await db.doc("agents/DRV2").get()).data() || {};
+    ok(prof.store_id === "Online" && prof.passcode === "7002", "admin: new driver is in store Online with the transition mirror");
+    const cell = await page.evaluate(() => document.body.innerText.includes("7002"));
+    ok(!cell, "admin: driver passcodes are not shown in the table");
+
+    // Deactivate staff through setUserStatus
+    await page.evaluate(() => document.querySelector('[data-tab="users"]').click());
+    await page.waitForTimeout(800);
+    const shown = await page.evaluate(() => document.body.innerText.includes("3333") || document.body.innerText.includes("u_staff\n"));
+    ok(!shown, "admin: user passcodes are masked in the Users table");
+    await ctx.close();
+  }
+  {
+    // Stale-session guard: cached session of another user + live email session → rebuilt for the live user
+    const {ctx, page} = await newPage(browser);
+    await page.goto(ORIGIN + "admin.html");
+    await ready(page, "admin.html");
+    await page.fill("#login-email", "sa@bloom.test");
+    await page.fill("#login-password", "pass1234");
+    await page.click("#btn-login-email");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("view-app").classList.contains("active"))), "admin: email login (super admin)");
+    await page.evaluate(() => localStorage.setItem("bloom_os_ms", JSON.stringify({passcode: "2222", username: "os.mgr", store_id: "Online", role: "store_admin", email: "mgr@bloom.test", uid: "someone-else"})));
+    await page.reload();
+    ok(await waitFor(async () => JSON.parse((await ls(page)).bloom_os_ms || "{}").passcode === "1111"), "admin: stale cached session discarded, rebuilt for the signed-in user");
+    await ctx.close();
+  }
+
+  await browser.close();
+  console.log(fails ? `\n${fails} of ${n} FAILED` : `\nALL ${n} PASSED`);
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
