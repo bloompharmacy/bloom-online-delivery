@@ -2,9 +2,13 @@ const noop = () => {};
 const emptySnap = { docs: [], empty: true, size: 0, forEach() {} };
 const docSnap = { exists: () => false, data: () => undefined, id: 'x' };
 export const initializeApp = () => ({});
-export const getAuth = () => ({ currentUser: { uid: 'anon', isAnonymous: true } });
+// Anonymous user that already carries claims, so restore paths (ensureClaims) proceed.
+const anonUser = { uid: 'anon', isAnonymous: true, getIdToken: async () => 'token', getIdTokenResult: async () => ({ claims: { role: 'staff' } }) };
+export const getAuth = () => ({ currentUser: anonUser, signOut: async () => {} });
 export const signInAnonymously = async () => ({});
-export const onAuthStateChanged = (a, cb) => { setTimeout(() => cb({ uid: 'anon', isAnonymous: true })); return noop; };
+export const onAuthStateChanged = (a, cb) => { setTimeout(() => cb(anonUser)); return noop; };
+export const signInWithEmailAndPassword = async () => ({ user: anonUser });
+export const sendPasswordResetEmail = async () => {};
 export const signOut = async () => {};
 export const getFirestore = () => ({});
 export const initializeFirestore = () => ({});

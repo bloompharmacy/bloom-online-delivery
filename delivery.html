@@ -1155,8 +1155,10 @@
       setDoc, updateDoc, addDoc, runTransaction, writeBatch, serverTimestamp,
       enableIndexedDbPersistence, onSnapshot
     } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-    import { getAuth, signInAnonymously }
+    import { getAuth, signInAnonymously, signOut }
       from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+    import { getFunctions, httpsCallable }
+      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
 
     const firebaseConfig = {
       apiKey: "AIzaSyBnotQTRCsolWRY8OkQUjb68RV6N-alZg4",
@@ -1171,6 +1173,7 @@
     const app  = initializeApp(firebaseConfig);
     const db   = getFirestore(app);
     const auth = getAuth(app);
+    const functions = getFunctions(app, 'europe-west1'); // A2: region MUST match the deployed login callable
 
     // SESSION 10 P0-4 — OFFLINE PERSISTENCE
     // Enable IndexedDB-backed offline persistence. Drivers in low-signal zones
@@ -1306,6 +1309,39 @@
       } catch(_) {}
     }
 
+    // A3 (session drain) + GAP 2: re-mint claims for a RESTORED driver session
+    // from the cached quick-auth passcode (ported from branches delivery.html).
+    async function ensureClaims() {
+      try {
+        if (!auth.currentUser) return true;                 // anon user absent; nothing to backfill — don't strand
+        const res = await auth.currentUser.getIdTokenResult();
+        if (res.claims && res.claims.role) return true;     // already has claims
+        const qa = _loadQuickAuth();
+        if (!(qa && qa.passcode)) return false;             // no stored creds to mint from → GAP 2 fallback to login
+        const call = (body) => httpsCallable(functions, 'login')(body);
+        try {
+          await call(qa.agent_id
+            ? { kind: 'agent', identifier: qa.agent_id, secret: qa.passcode }
+            : { kind: 'agent', secret: qa.passcode });
+        } catch (err) {
+          // Fast-path miss (e.g. recreated driver doc) → retry password-only.
+          if (qa.agent_id && err && err.code !== 'functions/resource-exhausted') {
+            await call({ kind: 'agent', secret: qa.passcode });
+          } else { throw err; }
+        }
+        await auth.currentUser.getIdToken(true);            // load the minted claims into the token
+        const after = await auth.currentUser.getIdTokenResult();
+        console.info('[claims] backfilled on session restore');
+        return !!(after.claims && after.claims.role);       // true only if claims really landed
+      } catch (e) {
+        console.warn('[claims] restore backfill failed (non-fatal pre-A5):', e?.code, e?.message);
+        // Offline/transient failure: keep the session — a driver can't re-login
+        // offline and the offline queue must survive. A definitive failure while
+        // online falls through to the GAP 2 passcode-login fallback.
+        return (navigator.onLine === false);
+      }
+    }
+
     /* =====================================================================
        3.5. STATUS HEARTBEAT — force-logout on remote deactivation
        ---------------------------------------------------------------------
@@ -1402,6 +1438,7 @@
         clearSession();
         _session   = null;
         _storeName = '';
+        try { auth.signOut().catch(() => {}); } catch (e) {}
         try { resetForm && resetForm(true); } catch(_) {}
         showView('login');
         _forceLogoutInProgress = false;
@@ -1519,74 +1556,60 @@
       try {
         showLoader('جاري تسجيل الدخول...');
 
-        /* Two-path login:
-           Fast path  — returning driver on the same device: a cached agent_id
-             lets us do a single getDoc instead of a collection query.
-           Slow path  — first login or password reset: falls back to the original
-             where('password','==') query and then seeds the cache for next time.
-           Passcodes are globally unique across all branches (enforced by the
-           seeder + admin.html). If somehow two agents share a passcode, the slow
-           path fails with a clear error so the manager can fix it. */
-        let agentDoc = null;
-
-        // --- Fast path ---
+        /* v3-ready login: the login() callable is the credential authority. It
+           validates the password server-side against /agent_secrets and mints
+           { role:'agent', store_id, agent_id }. Fast path passes the cached
+           agent_id; otherwise the callable resolves it by password (a password
+           query on /agents is denied under v3, so the server does the lookup). */
         const qa = _loadQuickAuth();
-        if (qa && qa.passcode === passcode) {
-          try {
-            const directSnap = await getDoc(doc(db, 'agents', qa.agent_id));
-            // Accept only if doc exists and passcode still matches (guards against
-            // a manager resetting the passcode between sessions).
-            if (directSnap.exists() && directSnap.data().passcode === passcode) {
-              agentDoc = directSnap;
-            }
-            // Otherwise fall through to slow path below.
-          } catch(_) { /* network hiccup — fall through */ }
+        const useFast = !!(qa && qa.passcode === passcode && qa.agent_id);
+
+        async function callLogin(body) {
+          const res = await httpsCallable(functions, 'login')(body);
+          await auth.currentUser.getIdToken(true); // load claims into the token
+          return res.data;
         }
-
-        // --- Slow path (first login, passcode reset, or fast-path miss) ---
-        if (!agentDoc) {
-          const q = query(
-            collection(db, 'agents'),
-            where('passcode', '==', passcode),
-            limit(2)  // 2 = enough to detect collision
-          );
-          const snap = await getDocs(q);
-
-          if (snap.empty) {
-            hideLoader();
-            errBox.textContent = 'كود الدخول غير صحيح';
-            return;
-          }
-          if (snap.size > 1) {
-            hideLoader();
-            errBox.textContent = 'تعارض في الكود — راجع المدير';
-            console.error('Passcode collision:', snap.docs.map(d => d.id));
-            return;
-          }
-          agentDoc = snap.docs[0];
-        }
-
-        const agentData   = agentDoc.data();
-        const realAgentId = agentDoc.id;
-
-        if (agentData.status && agentData.status !== 'active') {
+        const showLoginErr = (err) => {
           hideLoader();
-          errBox.textContent = 'الحساب غير مفعّل. تواصل مع المدير.';
-          return;
+          errBox.textContent = (err && err.code === 'functions/resource-exhausted')
+            ? 'محاولات كثيرة. انتظر قليلاً وحاول مرة أخرى.'
+            : 'كود الدخول غير صحيح';
+        };
+
+        let claims;
+        try {
+          claims = await callLogin(useFast
+            ? { kind: 'agent', identifier: qa.agent_id, secret: passcode }
+            : { kind: 'agent', secret: passcode });
+        } catch (err) {
+          // Fast-path miss (e.g., recreated driver doc) → retry password-only.
+          if (useFast && err && err.code !== 'functions/resource-exhausted') {
+            try {
+              claims = await callLogin({ kind: 'agent', secret: passcode });
+            } catch (err2) { showLoginErr(err2); return; }
+          } else { showLoginErr(err); return; }
         }
+
+        const realAgentId = claims.agent_id;
+
+        // Self-read the agent profile for name (allowed post-claim).
+        let agentData = {};
+        try {
+          const aDoc = await getDoc(doc(db, 'agents', realAgentId));
+          if (aDoc.exists()) agentData = aDoc.data();
+        } catch (e) { console.warn('[login] agent self-read failed (non-fatal):', e && e.code); }
 
         // Fetch store name for top-bar display
-        let storeName = agentData.store_id || '';
+        let storeName = claims.store_id || '';
         try {
-          const storeSnap = await getDoc(doc(db, 'stores', agentData.store_id));
+          const storeSnap = await getDoc(doc(db, 'stores', claims.store_id));
           if (storeSnap.exists()) storeName = storeSnap.data().name || storeName;
         } catch(_) {}
 
-        // Build session — strip password before storing
         const sessionData = {
           agent_id:   realAgentId,
           name:       agentData.name || realAgentId,
-          store_id:   agentData.store_id || null,
+          store_id:   claims.store_id || null,
           store_name: storeName
         };
         saveSession(sessionData);
@@ -1601,8 +1624,8 @@
         renderTopBar();
         showView('main');
         showToast(`مرحباً ${_session.name}`, 'success');
-        loadAssignedOrders();
         startStatusHeartbeat();
+        loadAssignedOrders();   // Online: Shopify-hydrated assigned-orders feed (unchanged)
 
       } catch(err) {
         hideLoader();
@@ -1626,6 +1649,10 @@
           stopStatusHeartbeat();
           clearSession();
           _session = null;
+          // SECURITY (v3): drop the Firebase Auth user so the driver's claims
+          // ({role:'agent', agent_id, store_id}) can't carry over to the next
+          // driver who logs in on this shared device.
+          try { auth.signOut().catch(() => {}); } catch (e) {}
           resetForm(true);
           showView('login');
           showToast('تم تسجيل الخروج', 'info');
@@ -2948,28 +2975,43 @@
     if (restored && restored.agent_id) {
       _session   = restored;
       _storeName = restored.store_name || '';
-      // Re-fetch store name in case it changed since session was saved
-      if (restored.store_id) {
-        try {
-          const s = await getDoc(doc(db, 'stores', restored.store_id));
-          if (s.exists()) {
-            _storeName = s.data().name || _storeName;
-            _session.store_name = _storeName;
-            saveSession(_session);
-          }
-        } catch(_) {}
-      }
-      renderTopBar();
-      showView('main');
-      loadAssignedOrders();
+      // A3 (session drain): backfill RBAC claims onto this restored session
+      // BEFORE any Firestore read, so an A5-enforced token isn't missing them.
+      const claimsOk = await ensureClaims();
+      if (!claimsOk) {
+        // GAP 2: claims could not be established for this restored session while
+        // online. Don't boot into main with a stale/unprivileged session — clear
+        // it and fall back cleanly to the passcode login screen. The anonymous
+        // auth user is left in place (no privileged claims were minted, and the
+        // login() callable reuses it), so the driver can re-enter the passcode.
+        clearSession();
+        _session = null;
+        resetForm(true);
+        showView('login');
+      } else {
+        // Re-fetch store name in case it changed since session was saved
+        if (restored.store_id) {
+          try {
+            const s = await getDoc(doc(db, 'stores', restored.store_id));
+            if (s.exists()) {
+              _storeName = s.data().name || _storeName;
+              _session.store_name = _storeName;
+              saveSession(_session);
+            }
+          } catch(_) {}
+        }
+        renderTopBar();
+        showView('main');
 
-      // Verify session is still valid (deactivation may have happened while
-      // app was closed). If deactivated, the modal fires and the driver
-      // can't proceed. We start the heartbeat regardless so that if the
-      // initial check is inconclusive (network glitch), subsequent ticks
-      // will catch it.
-      startStatusHeartbeat();
-      checkAgentStatusOnce();
+        // Verify session is still valid (deactivation may have happened while
+        // app was closed). If deactivated, the modal fires and the driver
+        // can't proceed. We start the heartbeat regardless so that if the
+        // initial check is inconclusive (network glitch), subsequent ticks
+        // will catch it.
+        startStatusHeartbeat();
+        checkAgentStatusOnce();
+        loadAssignedOrders();   // Online: Shopify-hydrated assigned-orders feed (unchanged)
+      }
     } else {
       showView('login');
     }
