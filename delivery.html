@@ -1244,9 +1244,29 @@
       return 'free';
     }
 
-    const SESSION_KEY    = 'bloomDeliveryAgent';
+    // Keys are namespaced `bloom_os_*`: this app shares the bloompharmacy.github.io
+    // origin with the branches driver app, which owns the un-prefixed keys.
+    const SESSION_KEY    = 'bloom_os_agent';
     const SESSION_MAX_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-    const QUICK_AUTH_KEY = 'bloom_agent_qa'; // { agent_id, passcode } — fast-path for returning drivers
+    const QUICK_AUTH_KEY = 'bloom_os_agent_qa'; // { agent_id, passcode } — fast-path for returning drivers
+
+    // One-time migration from the legacy un-prefixed keys, so a driver mid-shift
+    // is not logged out. Adopt the legacy session ONLY if it is an Online driver
+    // (store_id 'Online'); a branches driver's session is never picked up here.
+    // The quick-auth entry follows only when it belongs to that same driver.
+    // Legacy keys are left in place (the branches app owns them).
+    (function migrateLegacyDriverKeys() {
+      try {
+        if (localStorage.getItem(SESSION_KEY)) return;
+        const legacy = JSON.parse(localStorage.getItem('bloomDeliveryAgent') || 'null');
+        if (!legacy || !legacy.user || legacy.user.store_id !== 'Online') return;
+        localStorage.setItem(SESSION_KEY, JSON.stringify(legacy));
+        const qa = JSON.parse(localStorage.getItem('bloom_agent_qa') || 'null');
+        if (qa && qa.agent_id === legacy.user.agent_id && !localStorage.getItem(QUICK_AUTH_KEY)) {
+          localStorage.setItem(QUICK_AUTH_KEY, JSON.stringify(qa));
+        }
+      } catch(_) {}
+    })();
 
     /* =====================================================================
        3. SESSION HELPERS — 30-day localStorage persistence

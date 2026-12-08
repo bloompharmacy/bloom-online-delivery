@@ -1103,7 +1103,8 @@ try {
 
 /* ===================== State ===================== */
 let session = null;                 // current manager
-const SS_KEY = 'bloom_ms';          // localStorage session key
+const SS_KEY = 'bloom_os_ms';       // localStorage session key (namespaced: shared origin with branches admin, which owns 'bloom_ms')
+const RC_PREFIX = 'bloom_os_rc_';   // reference-data cache prefix (branches admin owns 'bloom_rc_')
 
 // Reference data caches (refreshed on bootApp / explicit refresh)
 let _storesMap  = {};               // store_id → { name, status }
@@ -1307,6 +1308,16 @@ async function logAudit(action, target_collection, target_id, details) {
 
 /* ===================== Session ===================== */
 function loadSession() {
+  try {
+    // One-time migration from the legacy 'bloom_ms' key: adopt it ONLY if it is
+    // an Online session (store_id 'Online'), never a branches manager's session.
+    // Super admins (store_id '*') sign in once more. The legacy key is left in
+    // place because the branches admin app owns it.
+    if (!localStorage.getItem(SS_KEY)) {
+      const legacy = JSON.parse(localStorage.getItem('bloom_ms') || 'null');
+      if (legacy && legacy.store_id === 'Online') localStorage.setItem(SS_KEY, JSON.stringify(legacy));
+    }
+  } catch {}
   try {
     const raw = localStorage.getItem(SS_KEY);
     if (!raw) return null;
@@ -1522,12 +1533,12 @@ const REF_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 function _getCachedRef(key) {
   try {
-    const raw = localStorage.getItem('bloom_rc_' + key);
+    const raw = localStorage.getItem(RC_PREFIX + key);
     if (!raw) return null;
     const entry = JSON.parse(raw);
     if (!entry || typeof entry.ts !== 'number') return null;
     if (Date.now() - entry.ts > REF_CACHE_TTL_MS) {
-      localStorage.removeItem('bloom_rc_' + key); // proactively evict stale entry
+      localStorage.removeItem(RC_PREFIX + key); // proactively evict stale entry
       return null;
     }
     return entry.data;
@@ -1536,7 +1547,7 @@ function _getCachedRef(key) {
 
 function _setCachedRef(key, data) {
   try {
-    localStorage.setItem('bloom_rc_' + key, JSON.stringify({ ts: Date.now(), data }));
+    localStorage.setItem(RC_PREFIX + key, JSON.stringify({ ts: Date.now(), data }));
   } catch (e) {
     // localStorage full or sandboxed — non-fatal, next load re-fetches from Firestore
     console.warn('[refCache] write failed for "' + key + '":', e?.message);
@@ -1546,7 +1557,7 @@ function _setCachedRef(key, data) {
 function bustRefCache(...keys) {
   // Pass specific collection keys (e.g. 'agents', 'zones') or no args to clear all four.
   const targets = keys.length ? keys : ['stores', 'agents', 'zones', 'users'];
-  targets.forEach(k => { try { localStorage.removeItem('bloom_rc_' + k); } catch {} });
+  targets.forEach(k => { try { localStorage.removeItem(RC_PREFIX + k); } catch {} });
 }
 
 /* ===================== Reference Data Loaders ===================== */

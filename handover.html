@@ -346,6 +346,8 @@ try {
 await signInAnonymously(auth);
 
 // ── State ─────────────────────────────────────────────────────────────────────
+const HS_KEY = 'bloom_os_hs';   // session   (namespaced: shared origin with branches apps)
+const HO_KEY = 'bloom_os_ho';   // pending staged orders
 let session      = null;
 let config       = null;
 let orders       = [];
@@ -443,12 +445,28 @@ document.getElementById('tab-scan-btn').addEventListener('click', function() { s
 document.getElementById('tab-history-btn').addEventListener('click', function() { switchTab('history', this); loadHistory(); });
 
 // ── Restore session ───────────────────────────────────────────────────────────
+// Storage keys are namespaced `bloom_os_*` because this app shares the
+// bloompharmacy.github.io origin with the branches apps, which use the
+// un-prefixed `bloom_hs` / `bloom_ho` keys for their own sessions.
+// One-time migration: adopt a legacy un-prefixed session ONLY if it is an
+// Online session (store_id 'Online'), so a branch user's session is never
+// picked up here. Legacy keys are never deleted (the branches app owns them).
 try {
-  const saved = localStorage.getItem('bloom_hs');
+  if (!localStorage.getItem(HS_KEY)) {
+    const legacy = JSON.parse(localStorage.getItem('bloom_hs') || 'null');
+    if (legacy && legacy.store_id === 'Online') {
+      localStorage.setItem(HS_KEY, JSON.stringify(legacy));
+      const legacyOrders = localStorage.getItem('bloom_ho');
+      if (legacyOrders && !localStorage.getItem(HO_KEY)) localStorage.setItem(HO_KEY, legacyOrders);
+    }
+  }
+} catch(e) {}
+try {
+  const saved = localStorage.getItem(HS_KEY);
   if (saved) { session = JSON.parse(saved); bootApp(); }
 } catch(e) {}
 try {
-  const pending = localStorage.getItem('bloom_ho');
+  const pending = localStorage.getItem(HO_KEY);
   if (pending) orders = JSON.parse(pending);
 } catch(e) {}
 // History filter defaults — use LOCAL today, not UTC (see localDateStr).
@@ -502,7 +520,7 @@ async function handleLogin() {
       return;
     }
     session = { passcode, username: userData.username, store_id: 'Online', role: userData.role };
-    try { localStorage.setItem('bloom_hs', JSON.stringify(session)); } catch(e) {}
+    try { localStorage.setItem(HS_KEY, JSON.stringify(session)); } catch(e) {}
     // Reset error message for next time
     const errEl = document.getElementById('login-error');
     if (errEl.dataset.customMsg) {
@@ -522,7 +540,7 @@ function handleLogout() {
   stopCamera();
   stopUserStatusHeartbeat();
   stopZonesListener();   // detach the real-time zones listener before clearing session
-  try { localStorage.removeItem('bloom_hs'); localStorage.removeItem('bloom_ho'); } catch(e) {}
+  try { localStorage.removeItem(HS_KEY); localStorage.removeItem(HO_KEY); } catch(e) {}
   session = null; config = null; orders = [];
   document.getElementById('main-app').style.display = 'none';
   document.getElementById('login-screen').style.display = 'flex';
@@ -1005,7 +1023,7 @@ function addCurrentOrder() {
   // zone_id and zone_name are both the route label (plain text, no DB reference)
   const zone_name = zone_id;
   orders.push({ order_id, zone_id, zone_name });
-  try { localStorage.setItem('bloom_ho', JSON.stringify(orders)); } catch(e) {}
+  try { localStorage.setItem(HO_KEY, JSON.stringify(orders)); } catch(e) {}
   renderOrders();
   showToast('Added ✓', 'success');
   document.getElementById('order-id-input').value = '';
@@ -1045,14 +1063,14 @@ function renderOrders() {
 
 function removeOrder(idx) {
   orders.splice(idx, 1);
-  try { localStorage.setItem('bloom_ho', JSON.stringify(orders)); } catch(e) {}
+  try { localStorage.setItem(HO_KEY, JSON.stringify(orders)); } catch(e) {}
   renderOrders();
 }
 
 function clearAll() {
   if (!orders.length) return;
   if (!confirm('Clear all orders?')) return;
-  orders = []; try { localStorage.removeItem('bloom_ho'); } catch(e) {}
+  orders = []; try { localStorage.removeItem(HO_KEY); } catch(e) {}
   renderOrders();
 }
 
@@ -1146,7 +1164,7 @@ async function submitHandover() {
       ? 'Saved ' + saved.length + ' orders. ' + duplicates.length + ' duplicates skipped.'
       : saved.length + ' orders saved!';
     showToast(msg, 'success');
-    orders = []; try { localStorage.removeItem('bloom_ho'); } catch(e) {}
+    orders = []; try { localStorage.removeItem(HO_KEY); } catch(e) {}
     selectedZone = '';
     document.getElementById('agent-select').value = '';
     document.getElementById('order-id-input').value = '';
