@@ -790,6 +790,8 @@
     .route-bar { position:sticky;bottom:0;z-index:5;display:flex;gap:8px;padding:10px 0 4px;background:var(--surface); }
     .route-bar .btn { flex:1; }
     .route-hint { font-size:12px;color:var(--muted);margin:-4px 0 10px; }
+    .tel-link[href] { color:var(--info);font-weight:700;text-decoration:underline;text-underline-offset:3px;
+      display:inline-block;min-height:32px;line-height:32px;padding:0 2px;-webkit-tap-highlight-color:rgba(37,99,235,.2); }
     .wa-btn { display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:32px;padding:4px 10px;
       border-radius:16px;background:#25D366;color:#fff !important;font-size:12px;font-weight:700;text-decoration:none;
       vertical-align:middle;margin-inline-start:6px; }
@@ -947,7 +949,7 @@
           </div>
           <div class="order-summary-row">
             <span class="order-summary-label">رقم الهاتف:</span>
-            <span class="order-summary-value"><span id="os-phone" dir="ltr">—</span><a class="wa-btn" id="os-wa" target="_blank" rel="noopener" style="display:none;" aria-label="WhatsApp"></a></span>
+            <span class="order-summary-value"><a id="os-phone" class="tel-link" dir="ltr">—</a><a class="wa-btn" id="os-wa" target="_blank" rel="noopener" style="display:none;" aria-label="WhatsApp"></a></span>
           </div>
           <div class="wa-templates" id="wa-templates" style="display:none;">
             <div class="wa-templates-head">
@@ -2912,6 +2914,24 @@
     }
 
     /** Egyptian phone → WhatsApp number (digits, country code 20), or null. */
+    /** tel: link value — digits only (keeps a leading +); Arabic-Indic digits
+     *  converted; spaces, dashes and brackets removed. null if too short. */
+    function telHref(phone) {
+      const ascii = String(phone || '').replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 0x0660))
+                                       .replace(/[\u06F0-\u06F9]/g, c => String(c.charCodeAt(0) - 0x06F0)).trim();
+      const plus = ascii.startsWith('+') || ascii.startsWith('00') ? '+' : '';
+      let d = ascii.replace(/\D/g, '');
+      if (plus && d.startsWith('00')) d = d.slice(2);
+      return d.length >= 6 ? 'tel:' + plus + d : null;
+    }
+    /** Phone as a tappable dialer link (text shown as stored), or plain text. */
+    function phoneLinkHtml(phone) {
+      const href = telHref(phone);
+      return href
+        ? '<a class="tel-link" data-act="tel" dir="ltr" href="' + escapeHtml(href) + '">' + escapeHtml(phone) + '</a>'
+        : '<span dir="ltr">' + escapeHtml(phone) + '</span>';
+    }
+
     function egyptWaNumber(phone) {
       let d = String(phone || '').replace(/[^\d+]/g, '');
       if (d.startsWith('+')) d = d.slice(1);
@@ -3062,7 +3082,7 @@
           '</div>' +
           '<div style="font-size:13px;line-height:1.7;">' +
             '<div>👤 ' + escapeHtml(m.customerName) + '</div>' +
-            '<div>📞 <span dir="ltr">' + escapeHtml(m.phone) + '</span>' + waBtn + '</div>' +
+            '<div>📞 ' + phoneLinkHtml(m.phone) + waBtn + '</div>' +
             '<div>📍 <span dir="auto">' + escapeHtml(m.address) + '</span>' +
               ((!_routeMode && needsTranslation(m.address) && !_trCache[m.address])
                 ? '<button type="button" class="tr-btn" data-act="tr" data-key="' + escapeHtml(key) + '">' + trBtnLabel(m.address) + '</button>' : '') +
@@ -3111,8 +3131,8 @@
 
     /** One delegated listener for the assigned list (wired once at boot). */
     function onAssignedListClick(e) {
-      const wa = e.target.closest('a[data-act="wa"]');
-      if (wa) { e.stopPropagation(); return; }           // let the link open WhatsApp
+      const wa = e.target.closest('a[data-act="wa"], a[data-act="tel"]');
+      if (wa) { e.stopPropagation(); return; }           // let the link open WhatsApp / the dialer
       const tr = e.target.closest('[data-act="tr"]');
       if (tr) {
         e.stopPropagation();
@@ -3257,7 +3277,11 @@
 
       document.getElementById('os-order-id').textContent      = handover.order_id || docKey;
       document.getElementById('os-customer-name').textContent = customerName;
-      document.getElementById('os-phone').textContent         = phone;
+      const phoneEl = document.getElementById('os-phone');
+      phoneEl.textContent = phone;
+      const tel = telHref(phone);
+      if (tel) { phoneEl.setAttribute('href', tel); phoneEl.classList.add('tel-link'); }
+      else     { phoneEl.removeAttribute('href');   phoneEl.classList.remove('tel-link'); }
       document.getElementById('os-address').textContent       = address;
       document.getElementById('os-total').textContent         = total;
       document.getElementById('os-payment-type').textContent  = paymentType;
@@ -3417,7 +3441,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.4 (route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.5 (tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 

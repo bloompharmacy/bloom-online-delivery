@@ -657,6 +657,15 @@ async function loadRules() {
     await page.click('.order-assign-card[data-key^="260150001"] a[data-act="wa"]');
     await page.waitForTimeout(300);
     ok(!(await visible(page, "#delivery-confirm-phase")), "wa: tapping WhatsApp does not open the order");
+    // Phone → tappable tel: link (spaces stripped in href, display unchanged)
+    await page.evaluate(() => document.addEventListener("click", (e) => { if (e.target.closest("a.tel-link")) e.preventDefault(); }, true));
+    const tel = (id) => page.evaluate((id) => { const a = document.querySelector(`.order-assign-card[data-key^="${id}"] a[data-act="tel"]`); return a ? [a.getAttribute("href"), a.textContent] : null; }, id);
+    ok(JSON.stringify(await tel("260150001")) === JSON.stringify(["tel:01012345678", "01012345678"]), "tel: card phone is a tel: link");
+    ok(JSON.stringify(await tel("260150002")) === JSON.stringify(["tel:+201112223333", "+20 111 222 3333"]), "tel: spaces stripped in href, display kept");
+    ok(await tel("260150003") === null, "tel: no link when the order has no phone");
+    await page.click('.order-assign-card[data-key^="260150001"] a[data-act="tel"]');
+    await page.waitForTimeout(300);
+    ok(!(await visible(page, "#delivery-confirm-phase")), "tel: tapping the phone does not open the order");
 
     // Reorder Mode: tap 3 then 1, save → 3, 1, 2
     ok(await visible(page, "#btn-route-mode"), "route: Reorder button shown");
@@ -697,6 +706,7 @@ async function loadRules() {
     // Order details: quick button + AR/EN templates
     await page.evaluate(() => document.addEventListener("click", (e) => { if (e.target.closest("a.wa-btn")) e.preventDefault(); }, true));
     await page.click('.order-assign-card[data-key^="260150002"] [data-act="open"]');
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("os-phone").getAttribute("href") === "tel:+201112223333")), "tel: order details phone is a tel: link");
     ok(await waitFor(() => visible(page, "#wa-templates")), "wa: templates row in the order details");
     const tpl = () => page.evaluate(() => [...document.querySelectorAll("#wa-templates [data-tpl]")].map((a) => [a.textContent.trim(), decodeURIComponent(a.href.split("text=")[1])]));
     let t = await tpl();
