@@ -350,10 +350,12 @@ async function loadRules() {
     ok(await waitFor(() => visible(page, "#cards")) && (await cardTitles(page)).length === 3, "portal: manager still signed in after a driver login on the same device");
     const mc = await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return (await m.getAuth().currentUser.getIdTokenResult(true)).claims; });
     ok(mc.role === "store_admin" && mc.passcode === "2222", "portal: manager claims not overwritten by the driver login");
+    await page.evaluate(() => localStorage.setItem("bloom_os_pref_route_DRV1_2026-12-09", "[]"));
     await page.click("#signOutBtn");
     await waitFor(() => visible(page, "#loginForm"));
     const s2 = await ls(page);
-    ok(!Object.keys(s2).some((k) => k.startsWith("bloom_os_")) && s2.bloom_ms && s2.bloomDeliveryAgent, "portal: sign-out clears only bloom_os_* keys");
+    ok(!Object.keys(s2).some((k) => k.startsWith("bloom_os_") && !k.startsWith("bloom_os_pref_")) && s2.bloom_ms && s2.bloomDeliveryAgent, "portal: sign-out clears only bloom_os_* session keys");
+    ok(s2["bloom_os_pref_route_DRV1_2026-12-09"] === "[]", "portal: sign-out keeps driver device preferences (bloom_os_pref_*)");
     ok(errors.length === 0, "portal: no page errors " + errors.join(" | "));
     await ctx.close();
   }
@@ -579,6 +581,87 @@ async function loadRules() {
       ok(errors.length === 0, "6c: admin no page errors " + errors.join(" | "));
       await ctx.close();
     }
+  }
+
+  // ---------------- DRIVER UPGRADES: route order + WhatsApp ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    await db.doc("agents/DRV3").set({agent_id: "DRV3", name: "Driver Three", store_id: "Online", status: "active"});
+    await db.doc("agent_secrets/DRV3").set({agent_id: "DRV3", store_id: "Online", password: "7003"});
+    const ORD = [["260150001", "Amal A", "01012345678"], ["260150002", "Badr B", "+20 111 222 3333"], ["260150003", "Camilia C", ""]];
+    for (const [id, name, phone] of ORD) {
+      const [first, last] = name.split(" ");
+      await db.doc(`orders/9${id}`).set({shopifyOrderName: "#B" + id, total_price: "99.00", financial_status: "pending",
+        customer: {first_name: first, last_name: last, phone}, shipping_address: {address1: "Street " + id, city: "Cairo"}, line_items: [{}]});
+      await db.doc(`handover_log/${id}_${today}`).set({order_id: id, store_id: "Online", agent_id: "DRV3", zone_name: "Line 1", status: "Handed Over", handover_ts: T});
+    }
+    const {ctx, page, errors} = await newPage(browser);
+    await page.goto(ORIGIN + "delivery.html");
+    await ready(page, "delivery.html");
+    await page.fill("#login-passcode", "7003");
+    await page.click("#btn-login");
+    const cardIds = () => page.evaluate(() => [...document.querySelectorAll("#assigned-orders-list .order-assign-card")].map((c) => c.dataset.key.split("_")[0]));
+    ok(await waitFor(async () => (await cardIds()).length === 3), "route: 3 assigned orders shown");
+    // Stop WhatsApp links from navigating during the test; the app's own handlers still run.
+    await page.evaluate(() => document.addEventListener("click", (e) => { if (e.target.closest("a.wa-btn")) e.preventDefault(); }, true));
+    const waHref = (id) => page.evaluate((id) => { const c = [...document.querySelectorAll(".order-assign-card")].find((x) => x.dataset.key.startsWith(id)); const a = c && c.querySelector('a[data-act="wa"]'); return a ? a.getAttribute("href") : null; }, id);
+    const h1 = await waHref("260150001");
+    ok(!!h1 && h1.startsWith("https://wa.me/201012345678?text=") && decodeURIComponent(h1.split("text=")[1]) === "السلام عليكم، معك مندوب صيدليات بلوم بخصوص طلبك رقم #B260150001", "wa: card button → +20 number with the Arabic greeting and order number");
+    ok((await waHref("260150002") || "").startsWith("https://wa.me/201112223333?"), "wa: +20 with spaces normalised");
+    ok(await waHref("260150003") === null, "wa: no button when the order has no phone");
+    await page.click('.order-assign-card[data-key^="260150001"] a[data-act="wa"]');
+    await page.waitForTimeout(300);
+    ok(!(await visible(page, "#delivery-confirm-phase")), "wa: tapping WhatsApp does not open the order");
+
+    // Reorder Mode: tap 3 then 1, save → 3, 1, 2
+    ok(await visible(page, "#btn-route-mode"), "route: Reorder button shown");
+    await page.click("#btn-route-mode");
+    ok(await visible(page, "#route-bar") && await visible(page, "#route-hint"), "route: Reorder Mode shows hint + Save/Clear/Cancel");
+    await page.click('.order-assign-card[data-key^="260150003"]');
+    await page.click('.order-assign-card[data-key^="260150001"]');
+    const badges = await page.evaluate(() => [...document.querySelectorAll(".order-assign-card")].map((c) => c.querySelector(".route-badge").textContent));
+    ok(JSON.stringify(badges.filter((b) => b !== "·").sort()) === JSON.stringify(["1", "2"]), "route: tapped orders numbered 1, 2");
+    ok(!(await visible(page, "#delivery-confirm-phase")), "route: taps in Reorder Mode don't open orders");
+    await page.click('.order-assign-card[data-key^="260150001"]');   // un-number
+    await page.click('.order-assign-card[data-key^="260150001"]');   // re-number as 2
+    await page.click("#btn-route-save");
+    ok(JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150001", "260150002"]), "route: saved order = tapped first, rest after");
+    const key = await page.evaluate(() => Object.keys(localStorage).find((k) => k.startsWith("bloom_os_pref_route_DRV3_")));
+    ok(!!key, "route: saved on the device under bloom_os_pref_route_<driver>_<day>");
+    // ▲▼ nudge: move the 3rd up
+    await page.click("#btn-route-mode");
+    await page.click('.order-assign-card[data-key^="260150002"] [data-act="up"]');
+    await page.click("#btn-route-save");
+    ok(JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150002", "260150001"]), "route: ▲ swaps with the order above");
+    // Cancel keeps the saved order
+    await page.click("#btn-route-mode");
+    await page.click('.order-assign-card[data-key^="260150001"] [data-act="up"]');
+    await page.click("#btn-route-cancel");
+    ok(JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150002", "260150001"]), "route: Cancel discards changes");
+    // New assignment → appears last, marked new; order survives a refresh
+    await db.doc(`orders/9260150004`).set({shopifyOrderName: "#B260150004", total_price: "10", customer: {first_name: "Dina", last_name: "D", phone: "01200000000"}, line_items: []});
+    await db.doc(`handover_log/260150004_${today}`).set({order_id: "260150004", store_id: "Online", agent_id: "DRV3", zone_name: "Line 1", status: "Handed Over", handover_ts: T});
+    await page.reload();
+    ok(await waitFor(async () => JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150002", "260150001", "260150004"])), "route: saved order kept after reload; new order added at the end");
+    ok(await page.evaluate(() => document.querySelector('.order-assign-card[data-key^="260150004"]').innerText.includes("جديد")), "route: new order marked جديد");
+    // Order details: quick button + AR/EN templates
+    await page.evaluate(() => document.addEventListener("click", (e) => { if (e.target.closest("a.wa-btn")) e.preventDefault(); }, true));
+    await page.click('.order-assign-card[data-key^="260150002"] [data-act="open"]');
+    ok(await waitFor(() => visible(page, "#wa-templates")), "wa: templates row in the order details");
+    const tpl = () => page.evaluate(() => [...document.querySelectorAll("#wa-templates [data-tpl]")].map((a) => [a.textContent.trim(), decodeURIComponent(a.href.split("text=")[1])]));
+    let t = await tpl();
+    ok(t.length === 3 && t[1][1] === "السلام عليكم، معك مندوب صيدليات بلوم بخصوص طلبك رقم #B260150002. ممكن تبعتلي اللوكيشن وتفاصيل العنوان من فضلك؟", "wa: Arabic location template with order number");
+    ok((await page.evaluate(() => document.getElementById("os-wa").href)).startsWith("https://wa.me/201112223333?"), "wa: quick button next to the phone in details");
+    await page.click('#wa-lang [data-lang="en"]');
+    t = await tpl();
+    ok(t[2][1] === "Hello, this is the Bloom Pharmacies delivery driver for order #B260150002. What time works best for you to receive your order today?" && t[0][0] === "Greeting", "wa: EN toggle switches templates + labels");
+    ok((await ls(page)).bloom_os_pref_wa_lang === "en", "wa: language choice remembered");
+    await page.click("#btn-back-to-list");
+    await page.click('.order-assign-card[data-key^="260150003"] [data-act="open"]');
+    ok(await waitFor(async () => !(await visible(page, "#wa-templates"))), "wa: no templates for an order without a phone");
+    ok(errors.length === 0, "route/wa: no page errors " + errors.join(" | "));
+    await ctx.close();
   }
 
   // ---------------- PASSCODE RESET (Step 6a) ----------------

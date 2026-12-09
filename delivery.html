@@ -775,6 +775,31 @@
       .status-grid { grid-template-columns: 1fr; }
       .status-card.full { grid-column: 1; }
     }
+    /* ── Route ordering + WhatsApp (driver upgrades, 2026-12-09) ── */
+    .route-badge { min-width:28px;height:28px;border-radius:14px;background:var(--bloom);color:#fff;
+      font-weight:700;font-size:14px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px; }
+    .route-badge.empty { background:var(--surface-2, #f3f4f6);color:var(--muted);border:1px dashed var(--border); }
+    .route-new { font-size:11px;font-weight:700;color:var(--info);background:var(--info-bg);border-radius:8px;padding:1px 8px; }
+    .order-assign-card.picked { border-color:var(--bloom) !important;box-shadow:0 0 0 2px var(--bloom-light); }
+    .reorder-on .order-assign-card { cursor:pointer;user-select:none; }
+    .route-nudge { display:flex;gap:6px; }
+    .route-nudge button { min-width:44px;min-height:40px;border:1px solid var(--border);border-radius:10px;
+      background:var(--surface);font-size:16px;font-weight:700;color:var(--text); }
+    .route-nudge button:disabled { opacity:.35; }
+    .route-bar { position:sticky;bottom:0;z-index:5;display:flex;gap:8px;padding:10px 0 4px;background:var(--surface); }
+    .route-bar .btn { flex:1; }
+    .route-hint { font-size:12px;color:var(--muted);margin:-4px 0 10px; }
+    .wa-btn { display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:32px;padding:4px 10px;
+      border-radius:16px;background:#25D366;color:#fff !important;font-size:12px;font-weight:700;text-decoration:none;
+      vertical-align:middle;margin-inline-start:6px; }
+    .wa-btn svg { width:16px;height:16px;fill:#fff; }
+    .wa-templates { margin-top:8px;padding-top:8px;border-top:1px dashed var(--border); }
+    .wa-templates-head { display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;color:var(--muted); }
+    .wa-lang { display:inline-flex;border:1px solid var(--border);border-radius:14px;overflow:hidden; }
+    .wa-lang button { border:0;background:var(--surface);padding:3px 10px;font-size:12px;font-weight:700;color:var(--muted); }
+    .wa-lang button.active { background:#25D366;color:#fff; }
+    .wa-tpl-row { display:flex;gap:6px;flex-wrap:wrap; }
+    .wa-tpl-row a { flex:1 1 0;min-width:90px;text-align:center;margin:0; }
   </style>
 </head>
 <body>
@@ -868,10 +893,19 @@
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
             <h3 style="font-size:16px;margin:0;">طلباتي المُسنَدة</h3>
-            <button type="button" class="btn btn-outline-bloom btn-sm" id="btn-refresh-orders" style="padding:6px 14px;">🔄 تحديث</button>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-outline-bloom btn-sm" id="btn-route-mode" style="padding:6px 12px;display:none;">↕️ ترتيب المسار</button>
+              <button type="button" class="btn btn-outline-bloom btn-sm" id="btn-refresh-orders" style="padding:6px 14px;">🔄 تحديث</button>
+            </div>
           </div>
+          <div class="route-hint" id="route-hint" style="display:none;">اضغط على الطلبات بترتيب المسار (١، ٢، ٣…). اضغط على طلب مرقّم لإلغاء رقمه، أو استخدم ▲▼ للتبديل.</div>
           <div id="assigned-orders-list">
             <div class="empty-state" style="padding:24px 0;">جارٍ تحميل الطلبات...</div>
+          </div>
+          <div class="route-bar" id="route-bar" style="display:none;">
+            <button type="button" class="btn btn-bloom btn-sm" id="btn-route-save">✓ حفظ الترتيب</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-route-clear">مسح الأرقام</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-route-cancel">إلغاء</button>
           </div>
         </div>
       </div>
@@ -907,7 +941,18 @@
           </div>
           <div class="order-summary-row">
             <span class="order-summary-label">رقم الهاتف:</span>
-            <span class="order-summary-value" id="os-phone">—</span>
+            <span class="order-summary-value"><span id="os-phone" dir="ltr">—</span><a class="wa-btn" id="os-wa" target="_blank" rel="noopener" style="display:none;" aria-label="WhatsApp"></a></span>
+          </div>
+          <div class="wa-templates" id="wa-templates" style="display:none;">
+            <div class="wa-templates-head">
+              <span>رسائل واتساب سريعة</span>
+              <span class="wa-lang" id="wa-lang"><button type="button" data-lang="ar">عربي</button><button type="button" data-lang="en">EN</button></span>
+            </div>
+            <div class="wa-tpl-row">
+              <a class="wa-btn" data-tpl="greet" target="_blank" rel="noopener"></a>
+              <a class="wa-btn" data-tpl="location" target="_blank" rel="noopener"></a>
+              <a class="wa-btn" data-tpl="schedule" target="_blank" rel="noopener"></a>
+            </div>
           </div>
           <div class="order-summary-row">
             <span class="order-summary-label">العنوان:</span>
@@ -2812,6 +2857,231 @@
       return { customerName, phone, address, total, totalRaw, isPaid, paymentLabel, productCount };
     }
 
+    /* =====================================================================
+       ROUTE ORDERING + CUSTOMER WHATSAPP (driver upgrades, 2026-12-09)
+       ---------------------------------------------------------------------
+       • The driver's route order is saved ON THIS DEVICE only, per driver
+         and per day, under a bloom_os_pref_ key (kept by both portals' storage
+         clearing). Nothing here writes Firestore or touches Shopify data.
+       • Reorder Mode: tap orders in route order (1, 2, 3…); tap a numbered
+         order to un-number it; ▲▼ swap neighbours. Save = numbered orders
+         first (in tap order), then the rest in their current order.
+       ===================================================================== */
+    let _assignedItems = [];     // [{docKey, handover, shopify}] from loadAssignedOrders
+    let _routeMode     = false;  // Reorder Mode on/off
+    let _routeWorking  = [];     // docKeys in on-screen order while reordering
+    let _routePicked   = [];     // docKeys tapped in Reorder Mode, in tap order
+
+    function _routeKey() {
+      const d = new Date();
+      const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      return 'bloom_os_pref_route_' + ((_session && _session.agent_id) || 'x') + '_' + day;
+    }
+    function loadRouteOrder() {
+      try { const v = JSON.parse(localStorage.getItem(_routeKey()) || 'null'); return Array.isArray(v) ? v : null; }
+      catch (_) { return null; }
+    }
+    function saveRouteOrder(keys) {
+      try {
+        // Drop older days' route keys for this driver so storage stays small.
+        const prefix = 'bloom_os_pref_route_' + ((_session && _session.agent_id) || 'x') + '_';
+        Object.keys(localStorage).forEach(k => { if (k.startsWith(prefix) && k !== _routeKey()) localStorage.removeItem(k); });
+        localStorage.setItem(_routeKey(), JSON.stringify(keys));
+      } catch (_) {}
+    }
+
+    /** Current display order: saved route first, unsaved (new) orders after. */
+    function orderedAssignedKeys() {
+      const present = _assignedItems.map(i => i.docKey);
+      const saved = loadRouteOrder();
+      if (!saved) return { keys: present, newKeys: new Set() };
+      const inSaved = saved.filter(k => present.includes(k));
+      const extra = present.filter(k => !saved.includes(k));
+      return { keys: inSaved.concat(extra), newKeys: new Set(inSaved.length ? extra : []) };
+    }
+
+    /** Egyptian phone → WhatsApp number (digits, country code 20), or null. */
+    function egyptWaNumber(phone) {
+      let d = String(phone || '').replace(/[^\d+]/g, '');
+      if (d.startsWith('+')) d = d.slice(1);
+      if (d.startsWith('00')) d = d.slice(2);
+      d = d.replace(/\D/g, '');
+      if (/^01\d{9}$/.test(d)) return '20' + d.slice(1);          // 01xxxxxxxxx
+      if (/^1\d{9}$/.test(d))  return '20' + d;                   // 1xxxxxxxxx
+      if (/^201\d{9}$/.test(d)) return d;                         // 201xxxxxxxxx
+      if (/^20\d{8,10}$/.test(d)) return d;                       // landlines with +20
+      if (/^0\d{8,9}$/.test(d)) return '20' + d.slice(1);         // 02xxxxxxxx landline
+      return null;
+    }
+    const WA_TEMPLATES = {
+      greet: {
+        label: { ar: 'ترحيب', en: 'Greeting' },
+        ar: n => 'السلام عليكم، معك مندوب صيدليات بلوم بخصوص طلبك رقم ' + n,
+        en: n => 'Hello, this is the Bloom Pharmacies delivery driver regarding your order ' + n + '.'
+      },
+      location: {
+        label: { ar: 'طلب اللوكيشن والعنوان', en: 'Location & address' },
+        ar: n => 'السلام عليكم، معك مندوب صيدليات بلوم بخصوص طلبك رقم ' + n + '. ممكن تبعتلي اللوكيشن وتفاصيل العنوان من فضلك؟',
+        en: n => 'Hello, this is the Bloom Pharmacies delivery driver for order ' + n + '. Could you please share your location pin and address details?'
+      },
+      schedule: {
+        label: { ar: 'تحديد ميعاد التسليم', en: 'Delivery time' },
+        ar: n => 'السلام عليكم، معك مندوب صيدليات بلوم بخصوص طلبك رقم ' + n + '. إيه الميعاد المناسب لحضرتك للاستلام اليوم؟',
+        en: n => 'Hello, this is the Bloom Pharmacies delivery driver for order ' + n + '. What time works best for you to receive your order today?'
+      }
+    };
+    const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.4.8 3.2.7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>';
+    function waOrderNumber(handover, shopify) {
+      const n = shopify && shopify.shopifyOrderName;
+      if (n) return String(n);
+      const id = (handover && handover.order_id) || '';
+      return /^\d+$/.test(id) ? '#B' + id : String(id);
+    }
+    function waLink(num, text) {
+      return 'https://wa.me/' + num + '?text=' + encodeURIComponent(text);
+    }
+    function waLang() {
+      try { return localStorage.getItem('bloom_os_pref_wa_lang') === 'en' ? 'en' : 'ar'; } catch (_) { return 'ar'; }
+    }
+
+    function renderAssignedOrders() {
+      const container = document.getElementById('assigned-orders-list');
+      if (!_assignedItems.length) {
+        container.innerHTML = '<div class="empty-state" style="padding:24px 0;">لا توجد طلبات مُسنَدة حالياً</div>';
+        setRouteModeUi(false);
+        return;
+      }
+      const byKey = Object.fromEntries(_assignedItems.map(i => [i.docKey, i]));
+      const { keys, newKeys } = orderedAssignedKeys();
+      const view = _routeMode ? _routeWorking : keys;
+      const hasSaved = !!loadRouteOrder();
+
+      container.innerHTML = view.map((key, pos) => {
+        const item = byKey[key];
+        if (!item) return '';
+        const { handover, shopify } = item;
+        const m = mapShopifyOrder(shopify);   // single source of truth
+        const zoneName = handover.zone_name || handover.zone_id || '—';
+        const waNum = egyptWaNumber(m.phone);
+        const waBtn = waNum
+          ? '<a class="wa-btn" data-act="wa" target="_blank" rel="noopener" href="' +
+              escapeHtml(waLink(waNum, WA_TEMPLATES.greet.ar(waOrderNumber(handover, shopify)))) +
+              '" aria-label="WhatsApp">' + WA_ICON + '</a>'
+          : '';
+        let badge = '';
+        if (_routeMode) {
+          const pi = _routePicked.indexOf(key);
+          badge = pi >= 0 ? '<span class="route-badge">' + (pi + 1) + '</span>' : '<span class="route-badge empty">·</span>';
+        } else if (hasSaved) {
+          badge = '<span class="route-badge">' + (pos + 1) + '</span>';
+        }
+        const isNew = !_routeMode && newKeys.has(key);
+        const picked = _routeMode && _routePicked.includes(key);
+        const nudge = _routeMode
+          ? '<div class="route-nudge"><button type="button" data-act="up" data-key="' + escapeHtml(key) + '"' + (pos === 0 ? ' disabled' : '') + ' aria-label="up">▲</button>' +
+            '<button type="button" data-act="down" data-key="' + escapeHtml(key) + '"' + (pos === view.length - 1 ? ' disabled' : '') + ' aria-label="down">▼</button></div>'
+          : '';
+
+        return '<div class="order-assign-card' + (picked ? ' picked' : '') + '" data-key="' + escapeHtml(key) + '" style="' +
+          'border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px;cursor:pointer;' +
+          'background:var(--bg-card);">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">' +
+            '<span style="display:flex;align-items:center;gap:8px;">' + badge +
+              '<span style="font-weight:700;font-size:15px;font-family:monospace;">#' + escapeHtml(handover.order_id || '—') + '</span>' +
+              (isNew ? '<span class="route-new">جديد</span>' : '') +
+            '</span>' +
+            (_routeMode ? nudge : '<span style="font-size:12px;color:var(--muted);">' + escapeHtml(zoneName) + '</span>') +
+          '</div>' +
+          '<div style="font-size:13px;line-height:1.7;">' +
+            '<div>👤 ' + escapeHtml(m.customerName) + '</div>' +
+            '<div>📞 <span dir="ltr">' + escapeHtml(m.phone) + '</span>' + waBtn + '</div>' +
+            '<div>📍 ' + escapeHtml(m.address) + '</div>' +
+            (_routeMode ? '' :
+            '<div style="display:flex;gap:12px;margin-top:4px;">' +
+              '<span>💰 ' + escapeHtml(m.total) + '</span>' +
+              '<span>' + escapeHtml(m.paymentLabel) + '</span>' +
+              '<span>📦 ' + escapeHtml(m.productCount) + ' منتج</span>' +
+            '</div>') +
+          '</div>' +
+          (_routeMode ? '' :
+          '<button type="button" class="btn btn-bloom btn-block" style="margin-top:10px;padding:8px;" ' +
+            'data-act="open" data-key="' + escapeHtml(key) + '">تأكيد التوصيل ←</button>') +
+        '</div>';
+      }).join('');
+      setRouteModeUi(_routeMode);
+    }
+
+    function setRouteModeUi(on) {
+      document.getElementById('route-hint').style.display = on ? '' : 'none';
+      document.getElementById('route-bar').style.display  = on ? '' : 'none';
+      document.getElementById('assigned-orders-list').classList.toggle('reorder-on', on);
+      const btn = document.getElementById('btn-route-mode');
+      btn.style.display = (_assignedItems.length > 1 && !on) ? '' : 'none';
+      document.getElementById('btn-refresh-orders').style.display = on ? 'none' : '';
+    }
+    function startRouteMode() {
+      _routeMode = true;
+      _routeWorking = orderedAssignedKeys().keys.slice();
+      _routePicked = [];
+      renderAssignedOrders();
+    }
+    function endRouteMode(save) {
+      if (save) {
+        // Numbered orders first (tap order), then the rest as they stand on screen.
+        const rest = _routeWorking.filter(k => !_routePicked.includes(k));
+        saveRouteOrder(_routePicked.concat(rest));
+        showToast('تم حفظ ترتيب المسار', 'success');
+      }
+      _routeMode = false;
+      _routePicked = [];
+      renderAssignedOrders();
+    }
+
+    /** One delegated listener for the assigned list (wired once at boot). */
+    function onAssignedListClick(e) {
+      const wa = e.target.closest('a[data-act="wa"]');
+      if (wa) { e.stopPropagation(); return; }           // let the link open WhatsApp
+      const actEl = e.target.closest('[data-act]');
+      const card  = e.target.closest('.order-assign-card');
+      if (!card) return;
+      const key = card.dataset.key;
+      if (_routeMode) {
+        if (actEl && (actEl.dataset.act === 'up' || actEl.dataset.act === 'down')) {
+          const i = _routeWorking.indexOf(key);
+          const j = actEl.dataset.act === 'up' ? i - 1 : i + 1;
+          if (i < 0 || j < 0 || j >= _routeWorking.length) return;
+          [_routeWorking[i], _routeWorking[j]] = [_routeWorking[j], _routeWorking[i]];
+          renderAssignedOrders();
+          return;
+        }
+        const pi = _routePicked.indexOf(key);
+        if (pi >= 0) _routePicked.splice(pi, 1); else _routePicked.push(key);
+        renderAssignedOrders();
+        return;
+      }
+      const item = _assignedItems.find(i => i.docKey === key);
+      if (item) selectOrderForConfirm(item.docKey, item.handover, item.shopify);
+    }
+
+    /** Fill the WhatsApp quick button + AR/EN templates in the order details. */
+    let _currentWa = null;   // { num, orderNumber } for the order being confirmed
+    function renderWaTemplates() {
+      const box = document.getElementById('wa-templates');
+      const quick = document.getElementById('os-wa');
+      if (!_currentWa) { box.style.display = 'none'; quick.style.display = 'none'; return; }
+      const lang = waLang();
+      quick.href = waLink(_currentWa.num, WA_TEMPLATES.greet.ar(_currentWa.orderNumber));
+      quick.innerHTML = WA_ICON;
+      quick.style.display = '';
+      box.querySelectorAll('[data-tpl]').forEach(a => {
+        const t = WA_TEMPLATES[a.dataset.tpl];
+        a.href = waLink(_currentWa.num, t[lang](_currentWa.orderNumber));
+        a.innerHTML = WA_ICON + ' ' + escapeHtml(t.label[lang]);
+      });
+      box.querySelectorAll('#wa-lang [data-lang]').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
+      box.style.display = '';
+    }
+
     async function loadAssignedOrders() {
       const container = document.getElementById('assigned-orders-list');
       container.innerHTML = '<div class="empty-state" style="padding:24px 0;">جارٍ تحميل الطلبات...</div>';
@@ -2829,17 +3099,18 @@
         const snap = await getDocs(q);
 
         if (snap.empty) {
-          container.innerHTML = '<div class="empty-state" style="padding:24px 0;">لا توجد طلبات مُسنَدة حالياً</div>';
+          _assignedItems = [];
+          renderAssignedOrders();
           return;
         }
 
-        // Hydrate each handover entry with Shopify data from orders collection
-        const items = [];
-        for (const d of snap.docs) {
+        // Hydrate each handover entry with Shopify data from orders collection.
+        // Lookups run in parallel (a driver can carry 20+ orders); the query
+        // itself is unchanged: orders where shopifyOrderName == "#B" + barcode.
+        const items = await Promise.all(snap.docs.map(async (d) => {
           const handover = d.data();
           const orderId  = handover.order_id;
           let shopify    = null;
-
           try {
             // orders doc ID is Shopify's internal long ID (e.g. 6784571605300).
             // The barcode number lives inside the document as shopifyOrderName = "#B260136718".
@@ -2853,56 +3124,12 @@
             const orderQSnap = await getDocs(orderQ);
             if (!orderQSnap.empty) shopify = orderQSnap.docs[0].data();
           } catch(e) { /* non-fatal — show partial data */ }
+          return { docKey: d.id, handover, shopify };
+        }));
 
-          items.push({ docKey: d.id, handover, shopify });
-        }
-
-        if (!items.length) {
-          container.innerHTML = '<div class="empty-state" style="padding:24px 0;">لا توجد طلبات مُسنَدة حالياً</div>';
-          return;
-        }
-
-        // Render cards
-        container.innerHTML = items.map((item, idx) => {
-          const { handover, shopify } = item;
-          const m = mapShopifyOrder(shopify);   // single source of truth
-          const customerName = m.customerName;
-          const phone        = m.phone;
-          const address      = m.address;
-          const total        = m.total;
-          const paymentLabel = m.paymentLabel;
-          const productCount = m.productCount;
-          const zoneName     = handover.zone_name || handover.zone_id || '—';
-
-          return '<div class="order-assign-card" data-idx="' + idx + '" style="' +
-            'border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px;cursor:pointer;' +
-            'background:var(--bg-card);">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
-              '<span style="font-weight:700;font-size:15px;font-family:monospace;">#' + (handover.order_id || '—') + '</span>' +
-              '<span style="font-size:12px;color:var(--muted);">' + zoneName + '</span>' +
-            '</div>' +
-            '<div style="font-size:13px;line-height:1.7;">' +
-              '<div>👤 ' + customerName + '</div>' +
-              '<div>📞 ' + phone + '</div>' +
-              '<div>📍 ' + address + '</div>' +
-              '<div style="display:flex;gap:12px;margin-top:4px;">' +
-                '<span>💰 ' + total + '</span>' +
-                '<span>' + paymentLabel + '</span>' +
-                '<span>📦 ' + productCount + ' منتج</span>' +
-              '</div>' +
-            '</div>' +
-            '<button type="button" class="btn btn-bloom btn-block" style="margin-top:10px;padding:8px;" ' +
-              'data-idx="' + idx + '">تأكيد التوصيل ←</button>' +
-          '</div>';
-        }).join('');
-
-        // Wire confirm buttons
-        container.querySelectorAll('[data-idx]').forEach(el => {
-          el.addEventListener('click', () => {
-            const idx = parseInt(el.dataset.idx);
-            selectOrderForConfirm(items[idx].docKey, items[idx].handover, items[idx].shopify);
-          });
-        });
+        _assignedItems = items;
+        _routeMode = false;
+        renderAssignedOrders();
 
       } catch(err) {
         console.error('[loadAssignedOrders]', err);
@@ -2938,6 +3165,11 @@
       document.getElementById('os-zone').textContent          = _currentZoneName || '—';
       document.getElementById('os-handover-time').textContent = handoverTs ? formatTimeArabic(handoverTs) : '—';
 
+      // Customer WhatsApp: quick greeting + AR/EN templates
+      const waNum = egyptWaNumber(phone);
+      _currentWa = waNum ? { num: waNum, orderNumber: waOrderNumber(handover, shopify) } : null;
+      renderWaTemplates();
+
       // Switch to confirm phase
       document.getElementById('delivery-list-phase').style.display    = 'none';
       document.getElementById('delivery-confirm-phase').style.display = '';
@@ -2972,6 +3204,17 @@
 
       // --- Assigned orders list ---
       document.getElementById('btn-refresh-orders').addEventListener('click', loadAssignedOrders);
+      document.getElementById('assigned-orders-list').addEventListener('click', onAssignedListClick);
+      document.getElementById('btn-route-mode').addEventListener('click', startRouteMode);
+      document.getElementById('btn-route-save').addEventListener('click', () => endRouteMode(true));
+      document.getElementById('btn-route-cancel').addEventListener('click', () => endRouteMode(false));
+      document.getElementById('btn-route-clear').addEventListener('click', () => { _routePicked = []; renderAssignedOrders(); });
+      document.getElementById('wa-lang').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-lang]');
+        if (!b) return;
+        try { localStorage.setItem('bloom_os_pref_wa_lang', b.dataset.lang); } catch (_) {}
+        renderWaTemplates();
+      });
       document.getElementById('btn-back-to-list').addEventListener('click', () => {
         document.getElementById('delivery-confirm-phase').style.display = 'none';
         document.getElementById('delivery-list-phase').style.display    = '';
@@ -3064,7 +3307,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.0 (Online parity: callable login, isolated driver session, return approval, cash settlement)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.1 (route ordering + customer WhatsApp)');
 
     wireEvents();
 

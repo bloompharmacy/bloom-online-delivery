@@ -198,7 +198,9 @@ function clearOnlineSessions() {
       const keys = [];
       for (let i = 0; i < store.length; i++) {
         const k = store.key(i);
-        if (k && k.startsWith(OS_PREFIX)) keys.push(k);
+        // bloom_os_pref_* are device preferences (driver route order, WhatsApp
+        // language), not sessions; they are keyed per driver, so keep them.
+        if (k && k.startsWith(OS_PREFIX) && !k.startsWith(OS_PREFIX + 'pref_')) keys.push(k);
       }
       keys.forEach(k => store.removeItem(k));
     } catch (_) {}
