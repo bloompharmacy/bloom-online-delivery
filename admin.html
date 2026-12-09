@@ -396,19 +396,19 @@
       <span class="ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 3h7v7H3V3zm11 0h7v7h-7V3zM3 14h7v7H3v-7zm11 0h7v7h-7v-7z"/></svg></span> Portal
     </a>
     <div class="nav-section">Operations</div>
-    <a class="nav-item active" data-tab="dashboard"><span class="ico">📊</span> Dashboard</a>
-    <a class="nav-item" data-tab="orders"><span class="ico">📦</span> Orders</a>
-    <a class="nav-item" data-tab="transfers"><span class="ico">🔄</span> Transfers</a>
+    <a class="nav-item active" data-tab="dashboard" href="#/dashboard"><span class="ico">📊</span> Dashboard</a>
+    <a class="nav-item" data-tab="orders" href="#/orders"><span class="ico">📦</span> Orders</a>
+    <a class="nav-item" data-tab="transfers" href="#/transfers"><span class="ico">🔄</span> Transfers</a>
     <div class="nav-section">Analytics</div>
-    <a class="nav-item" data-tab="analytics"><span class="ico">📈</span> Analytics</a>
-    <a class="nav-item" data-tab="reports"><span class="ico">📄</span> Reports</a>
+    <a class="nav-item" data-tab="analytics" href="#/analytics"><span class="ico">📈</span> Analytics</a>
+    <a class="nav-item" data-tab="reports" href="#/reports"><span class="ico">📄</span> Reports</a>
     <div class="nav-section">Administration</div>
-    <a class="nav-item" data-tab="users"><span class="ico">👥</span> Users</a>
-    <a class="nav-item" data-tab="agents"><span class="ico">🚴</span> Drivers</a>
-    <a class="nav-item" data-tab="zones"><span class="ico">📍</span> Zones</a>
-    <a class="nav-item sa-only" data-tab="branches"><span class="ico">🏪</span> Branches</a>
-    <a class="nav-item sa-only" data-tab="audit"><span class="ico">🛡️</span> Audit Log</a>
-    <a class="nav-item" data-tab="payout"><span class="ico">💰</span> Payout Matrix</a>
+    <a class="nav-item" data-tab="users" href="#/users"><span class="ico">👥</span> Users</a>
+    <a class="nav-item" data-tab="agents" href="#/agents"><span class="ico">🚴</span> Drivers</a>
+    <a class="nav-item" data-tab="zones" href="#/zones"><span class="ico">📍</span> Zones</a>
+    <a class="nav-item sa-only" data-tab="branches" href="#/branches"><span class="ico">🏪</span> Branches</a>
+    <a class="nav-item sa-only" data-tab="audit" href="#/audit"><span class="ico">🛡️</span> Audit Log</a>
+    <a class="nav-item" data-tab="payout" href="#/payout"><span class="ico">💰</span> Payout Matrix</a>
     <div class="sidebar-footer">
       <div class="user-chip">
         <div class="user-avatar" id="user-avatar">?</div>
@@ -548,6 +548,17 @@
             <button class="btn btn-outline btn-sm" id="btn-export-print">🖨️ Print</button>
           </div>
         </div>
+        <!-- Summary cards — recomputed from the currently filtered result set
+             (mirrors the Dashboard KPIs, scoped to the active Orders filters). -->
+        <div class="kpi-grid" id="orders-kpi-grid">
+          <div class="kpi"><span class="kpi-ico">📦</span><div class="kpi-label">Total (filtered)</div><div class="kpi-value" id="of-kpi-total">—</div><div class="kpi-sub" id="of-kpi-total-sub">matching records</div></div>
+          <div class="kpi"><span class="kpi-ico">✅</span><div class="kpi-label">Delivered</div><div class="kpi-value success" id="of-kpi-delivered">—</div><div class="kpi-sub" id="of-kpi-delivered-sub">—</div></div>
+          <div class="kpi"><span class="kpi-ico">⏳</span><div class="kpi-label">Pending</div><div class="kpi-value info" id="of-kpi-pending">—</div><div class="kpi-sub">handed over, not confirmed</div></div>
+          <div class="kpi"><span class="kpi-ico">⚠️</span><div class="kpi-label">Failed / Returned</div><div class="kpi-value error" id="of-kpi-failed">—</div><div class="kpi-sub">Returned / No Answer / Postponed</div></div>
+          <div class="kpi"><span class="kpi-ico">🚫</span><div class="kpi-label">Voided</div><div class="kpi-value" id="of-kpi-voided">—</div><div class="kpi-sub">excluded from totals below</div></div>
+          <div class="kpi"><span class="kpi-ico">💰</span><div class="kpi-label">Shipping Revenue</div><div class="kpi-value bloom" id="of-kpi-revenue">—</div><div class="kpi-sub">EGP (excl. voided)</div></div>
+          <div class="kpi"><span class="kpi-ico">⏱️</span><div class="kpi-label">Avg Delivery Time</div><div class="kpi-value warning" id="of-kpi-avg">—</div><div class="kpi-sub">delivered orders only</div></div>
+        </div>
         <div class="panel" style="padding:0;">
           <div class="table-wrap" style="border-radius:var(--radius);border:none;">
             <div class="table-scroll">
@@ -681,6 +692,61 @@
             <table class="data" id="zone-perf-table">
               <thead><tr><th>Zone</th><th>Branch</th><th>Total</th><th>Delivered</th><th>Avg Time (min)</th><th>On Time %</th><th>Revenue (EGP)</th></tr></thead>
               <tbody id="zone-perf-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+          </div></div>
+        </div>
+
+        <!-- ===== Operational Reports (additive — all fed from the same period/branch
+                   dataset the charts above use; no extra queries) ===== -->
+        <div class="section-divider" style="margin:26px 0 4px;padding-top:8px;border-top:1px solid var(--border);">
+          <h3 style="font-size:15px;color:var(--bloom);margin-bottom:2px;">📈 Operational Reports</h3>
+          <div style="font-size:12px;color:var(--muted);">Peak-time, throughput and reliability breakdowns for the selected period and branch scope.</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><div><div class="panel-title">🕐 Peak Times per Zone</div><div class="panel-sub" style="margin-top:0;">Busiest handover hour for each zone — helps align driver coverage to demand.</div></div></div>
+          <div class="table-wrap"><div class="table-scroll">
+            <table class="data" id="zone-peak-table">
+              <thead><tr><th>Zone</th><th>Branch</th><th>Peak Hour</th><th>Orders @ Peak</th><th>Total Orders</th><th>Peak Share</th></tr></thead>
+              <tbody id="zone-peak-body"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+          </div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><div><div class="panel-title">📊 Order Volumes during Peak Times</div><div class="panel-sub" style="margin-top:0;">Hourly order volume across the whole scope. Hours at ≥75% of the busiest hour are flagged as peak.</div></div></div>
+          <div id="peak-vol-summary" style="margin:0 0 12px;font-size:13px;color:var(--text);"></div>
+          <div class="table-wrap"><div class="table-scroll">
+            <table class="data" id="peak-vol-table">
+              <thead><tr><th>Hour</th><th>Orders</th><th>% of Total</th><th>Delivered</th><th>Failed</th><th style="text-align:center;">Peak</th></tr></thead>
+              <tbody id="peak-vol-body"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+          </div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><div><div class="panel-title">⚠️ Failed / Returned Analysis by Zone</div><div class="panel-sub" style="margin-top:0;">Where deliveries fail most — Returned, No Answer and Postponed broken out per zone.</div></div></div>
+          <div class="table-wrap"><div class="table-scroll">
+            <table class="data" id="zone-fail-table">
+              <thead><tr><th>Zone</th><th>Branch</th><th>Total</th><th>Returned</th><th>No Answer</th><th>Postponed</th><th>Total Failed</th><th>Failure Rate</th></tr></thead>
+              <tbody id="zone-fail-body"><tr><td colspan="8" class="empty-state">Loading...</td></tr></tbody>
+            </table>
+          </div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><div><div class="panel-title">🔥 Hourly Throughput Heatmap</div><div class="panel-sub" style="margin-top:0;">Orders per hour by branch. Darker cells = busier hours — a staffing / capacity view.</div></div></div>
+          <div class="table-wrap"><div class="table-scroll" id="throughput-heatmap">
+            <div class="empty-state">Loading...</div>
+          </div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><div><div class="panel-title">🚴 Driver Productivity by Hour</div><div class="panel-sub" style="margin-top:0;">Each driver's delivery output and their single busiest hour of the day.</div></div></div>
+          <div class="table-wrap"><div class="table-scroll">
+            <table class="data" id="driver-hourly-table">
+              <thead><tr><th>Driver</th><th>Branch</th><th>Deliveries</th><th>Busiest Hour</th><th>Deliveries @ Peak</th><th>Active Hours</th><th>Avg Time (min)</th></tr></thead>
+              <tbody id="driver-hourly-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody>
             </table>
           </div></div>
         </div>
@@ -1629,8 +1695,9 @@ async function bootApp() {
     $('#view-login').classList.remove('active');
     $('#view-app').classList.add('active');
 
-    // Default tab: dashboard
-    await activateTab('dashboard');
+    // Default tab: honor a #/<tab> deep-link / refresh; falls back to dashboard
+    _currentTab = null;
+    await routeFromHash();
     hideLoader();
   } catch (e) {
     hideLoader();
@@ -1879,7 +1946,9 @@ function populateZoneSelects() {
 }
 
 /* ===================== Tab Navigation ===================== */
+let _currentTab = null;
 async function activateTab(name) {
+  _currentTab = name;
   // Detach dashboard listener if leaving
   if (name !== 'dashboard' && _dashUnsub) { _dashUnsub(); _dashUnsub = null; }
 
@@ -1907,6 +1976,43 @@ async function activateTab(name) {
   if (name === 'audit')       await loadAuditLog();
   if (name === 'payout')      initPayoutMatrix();
 }
+/* ===================== Hash Routing (#/tab) ===================== */
+// Ported from branches admin. Main tabs are addressable as #/<tab-id> so a
+// manager can open a tab in a new browser tab, bookmark it, refresh without
+// losing their place, and use Back/Forward. activateTab() stays the single
+// switch point (lazy-loading intact); the router only drives it. The Portal
+// link (data-external) is not routed.
+const ROUTABLE_TABS = ['dashboard','orders','transfers','analytics','reports','users','agents','zones','branches','audit','payout'];
+
+function tabFromHash() {
+  const m = (location.hash || '').match(/^#\/([a-z]+)/i);
+  const t = m ? m[1].toLowerCase() : '';
+  return ROUTABLE_TABS.includes(t) ? t : null;
+}
+
+// A tab is reachable only if its nav-item is visible for this role, so a
+// deep-link like #/branches by a store_admin falls back to the dashboard —
+// deep-linking never widens access.
+function tabAvailable(name) {
+  const el = document.querySelector('.nav-item[data-tab="' + name + '"]');
+  return !!el && el.style.display !== 'none';
+}
+
+async function routeFromHash() {
+  // Before login (or after logout) there is no workspace to route.
+  if (!document.getElementById('view-app').classList.contains('active')) return;
+  let name = tabFromHash() || 'dashboard';
+  if (!tabAvailable(name)) name = 'dashboard';
+  if (name === _currentTab) return;
+  await activateTab(name);
+}
+
+// Programmatic navigation for in-page shortcut buttons.
+function navigateTo(name) {
+  if (('#/' + name) === location.hash) activateTab(name);
+  else location.hash = '#/' + name;
+}
+
 /* ===================== Core Data Fetch ===================== */
 /**
  * Load orders (handover_log joined with delivery_confirm) for the given filter window.
@@ -2172,6 +2278,14 @@ async function fetchOrders(fromDate, toDate, forceRefresh = false, explicitBranc
       receipt_number:   c?.receipt_number || null,
       confirm_notes:    c?.notes || '',
 
+      // Return-approval gate (set Pending by the driver app; finalized by the
+      // manager via the inline Approve/Reject buttons in the Orders table).
+      // Revenue aggregation excludes not-yet-approved returns.
+      return_approval_status: c?.return_approval_status || null,
+      fee_finalized:    (c && typeof c.fee_finalized === 'boolean') ? c.fee_finalized : null,
+      return_approved_by: c?.return_approved_by || null,
+      return_approved_at: c?.return_approved_at || null,
+
       shipping_fee:     shippingFee,
       has_confirm:      !!c
     };
@@ -2255,6 +2369,27 @@ async function fetchDashboardKPIs(fromDate, toDate) {
   return kpis;
 }
 
+/**
+ * Shipping-fee a single (non-voided) order row contributes to REVENUE.
+ * Single source of truth for the RETURN APPROVAL GATE (ported from branches):
+ *    - 'Returned' with return_approval_status 'Pending'/'Rejected' → 0
+ *    - 'Returned' approved, or legacy returns with no approval field → fee
+ *    - Delivered / Partially Delivered / No Answer / Postponed → fee (unchanged)
+ * Revenue only. Driver pay (Agent Share) still comes solely from the
+ * /agent_payout ledger, which approving/rejecting a return never writes,
+ * so a return's fee is never counted twice in payroll.
+ */
+const REVENUE_FEE_STATUSES = ['Delivered', 'Partially Delivered', 'Returned', 'No Answer', 'Postponed'];
+function revenueFeeForRow(r) {
+  if (!REVENUE_FEE_STATUSES.includes(r.status)) return 0;
+  if (r.status === 'Returned'
+      && r.return_approval_status != null
+      && r.return_approval_status !== 'Approved') {
+    return 0; // Pending or Rejected — excluded until/unless approved
+  }
+  return Number(r.shipping_fee) || 0;
+}
+
 function _accumulateRowsToStats(st, rows) {
   const live = rows.filter(r => !r.isVoided);
   st.total += live.length;
@@ -2265,9 +2400,7 @@ function _accumulateRowsToStats(st, rows) {
   st.failed += live.filter(r => ['Returned','No Answer','Postponed'].includes(r.status)).length;
   
   live.forEach(r => {
-    if (['Delivered', 'Partially Delivered', 'Returned', 'No Answer', 'Postponed'].includes(r.status)) {
-      st.revenue += (Number(r.shipping_fee) || 0);
-    }
+    st.revenue += revenueFeeForRow(r);
     if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
       if (r.agent_id) st.driversSet.add(r.agent_id);
       if (typeof r.duration_minutes === 'number') {
@@ -2296,9 +2429,7 @@ function _computeRowsToDoc(rows, dateStr, storeId) {
   
   const dSet = new Set();
   live.forEach(r => {
-    if (['Delivered', 'Partially Delivered', 'Returned', 'No Answer', 'Postponed'].includes(r.status)) {
-      doc.revenue += (Number(r.shipping_fee) || 0);
-    }
+    doc.revenue += revenueFeeForRow(r);
     if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
       if (r.agent_id) dSet.add(r.agent_id);
       if (typeof r.duration_minutes === 'number') {
@@ -2686,7 +2817,42 @@ function applyOrdersSort() {
     return (av - bv) * m;
   });
 }
+// Summary cards for the Orders tab. Computed strictly from _ordersFiltered —
+// the exact set produced by the active filters (date range + branch + zone +
+// driver + status + SLA + order-id + duration/fee ranges) — so the numbers
+// always match what the table below shows. Semantics mirror the Dashboard KPIs:
+// "Total" counts every filtered record (incl. voided, matching the footer
+// count), while the operational metrics below exclude voided orders.
+function renderOrdersSummary() {
+  const rows = _ordersFiltered;
+  const total   = rows.length;
+  const voided  = rows.filter(r => r.isVoided).length;
+  const live    = rows.filter(r => !r.isVoided);
+  const delivered = live.filter(r => r.status === 'Delivered' || r.status === 'Partially Delivered').length;
+  const pending   = live.filter(r => r.status === 'Handed Over').length;
+  const failed    = live.filter(r => ['Returned','No Answer','Postponed'].includes(r.status)).length;
+  let revenue = 0, durSum = 0, durCount = 0;
+  live.forEach(r => {
+    revenue += revenueFeeForRow(r);
+    if ((r.status === 'Delivered' || r.status === 'Partially Delivered')
+        && typeof r.duration_minutes === 'number') {
+      durSum += r.duration_minutes; durCount++;
+    }
+  });
+  const avg = durCount > 0 ? Math.round(durSum / durCount) : null;
+
+  $('#of-kpi-total').textContent     = total.toLocaleString();
+  $('#of-kpi-total-sub').textContent = voided > 0 ? `${voided.toLocaleString()} voided included` : 'matching records';
+  $('#of-kpi-delivered').textContent = delivered.toLocaleString();
+  $('#of-kpi-delivered-sub').textContent = live.length > 0 ? `${Math.round(delivered/live.length*100)}% success rate` : '—';
+  $('#of-kpi-pending').textContent   = pending.toLocaleString();
+  $('#of-kpi-failed').textContent    = failed.toLocaleString();
+  $('#of-kpi-voided').textContent    = voided.toLocaleString();
+  $('#of-kpi-revenue').textContent   = formatEGP(revenue);
+  $('#of-kpi-avg').textContent       = avg !== null ? formatDuration(avg) : '—';
+}
 function renderOrdersTable() {
+  renderOrdersSummary();
   const tbody = $('#orders-body');
   const total = _ordersFiltered.length;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -2702,13 +2868,23 @@ function renderOrdersTable() {
       const actionBtn = r.isVoided
         ? (canVoid ? `<button class="btn btn-outline btn-sm" data-act="reopen" data-key="${escapeHtml(r.docKey)}">↺ Reopen</button>` : '')
         : (canVoid ? `<button class="btn btn-danger btn-sm" data-act="void" data-key="${escapeHtml(r.docKey)}">✕ Void</button>` : '');
+      // Inline return approval — only for live returns still pending a
+      // manager decision, and only for managers scoped to this store.
+      const returnBtns = (!r.isVoided && r.status === 'Returned'
+                          && r.return_approval_status === 'Pending' && canVoid)
+        ? `<button class="btn btn-success btn-sm" data-act="return-approve" data-key="${escapeHtml(r.docKey)}">✓ Approve Return</button>`
+          + `<button class="btn btn-danger btn-sm" data-act="return-reject" data-key="${escapeHtml(r.docKey)}">✕ Reject</button>`
+        : '';
+      const returnNote = (!r.isVoided && r.status === 'Returned' && r.return_approval_status && r.return_approval_status !== 'Approved')
+        ? `<div style="font-size:11px;margin-top:2px;color:#6b7280;">Return ${escapeHtml(r.return_approval_status.toLowerCase())}</div>`
+        : '';
       return `
         <tr ${r.isVoided ? 'class="voided"' : ''}>
           <td class="mono">${escapeHtml(r.order_id)}</td>
           <td>${escapeHtml(r.store_name)}</td>
           <td>${escapeHtml(r.zone_name)}</td>
           <td>${escapeHtml(r.agent_name)}</td>
-          <td>${getStatusBadge(r.status, r.isVoided)}</td>
+          <td>${getStatusBadge(r.status, r.isVoided)}${returnNote}</td>
           <td>${r.sla_status ? `<span class="badge ${r.sla_status==='On Time'?'b-ontime':'b-delayed'}">${r.sla_status}</span>` : '—'}</td>
           <td>${formatTs(r.handover_ts)}</td>
           <td>${r.confirm_ts ? formatTs(r.confirm_ts) : '—'}</td>
@@ -2720,6 +2896,7 @@ function renderOrdersTable() {
           <td class="actions">
             <button class="btn btn-outline btn-sm" data-act="view" data-key="${escapeHtml(r.docKey)}">Details</button>
             ${actionBtn}
+            ${returnBtns}
           </td>
         </tr>
       `;
@@ -3209,6 +3386,55 @@ async function decideTransfer(decision /* 'Approved' | 'Rejected' */) {
   }
 }
 
+/* ===================== Returns Approval (inline in Orders table) =====
+   Ported from branches. Returns submitted by drivers arrive in
+   /delivery_confirm with return_approval_status === 'Pending'. The manager
+   approves/rejects them from the Orders table. Approval lets the return's
+   shipping_fee count toward REVENUE (see revenueFeeForRow); rejection keeps
+   it excluded. Driver pay is untouched: /agent_payout is never written here,
+   so Agent Share in payroll can't double-count a return. ============ */
+async function decideOrderReturn(docKey, decision /* 'Approved' | 'Rejected' */) {
+  const row = (_ordersCache || []).find(r => r.docKey === docKey);
+
+  // Defense-in-depth: a store_admin may only decide on their own store's rows.
+  if (row && session.role === 'store_admin' && row.store_id !== session.store_id) {
+    showToast('You can only review returns for your own store.', 'error', 5000);
+    return;
+  }
+
+  const verb = decision === 'Approved' ? 'Approve' : 'Reject';
+  if (!confirm(`${verb} the return for order ${row?.order_id || docKey}?`)) return;
+
+  showLoader(decision === 'Approved' ? 'Approving return...' : 'Rejecting return...');
+  try {
+    // Atomic: delivery_confirm + handover_log both reflect the decision.
+    const batch = writeBatch(db);
+    const approvalFields = {
+      return_approval_status: decision,            // 'Approved' | 'Rejected'
+      fee_finalized:          true,                // decision is now permanent
+      return_approved_by:     session.username,
+      return_approved_at:     serverTimestamp(),
+      last_updated:           serverTimestamp()
+    };
+    batch.update(doc(db, 'delivery_confirm', docKey), approvalFields);
+    batch.update(doc(db, 'handover_log',     docKey), approvalFields);
+    await batch.commit();
+
+    await logAudit(decision === 'Approved' ? 'return_approve' : 'return_reject',
+      'delivery_confirm', docKey,
+      { store_id: row?.store_id || null, order_id: row?.order_id || null });
+
+    invalidateFetchCache();
+    hideLoader();
+    showToast(`Return ${decision.toLowerCase()}`, 'success');
+    await runOrdersSearch();
+  } catch (e) {
+    hideLoader();
+    console.error('[return decide]', e);
+    showToast('Decision failed: ' + (e?.message || 'error'), 'error', 5000);
+  }
+}
+
 /* ===================== Analytics Tab ===================== */
 async function loadAnalytics(preset='week') {
   showLoader('Loading analytics...');
@@ -3225,6 +3451,13 @@ async function loadAnalytics(preset='week') {
     renderDriverPerf(live);
     renderBranchPerf(live);
     renderZonePerf(live);
+
+    // Operational reports (ported from branches) — derived from the same `live` dataset.
+    renderZonePeak(live);
+    renderPeakVolumes(live);
+    renderZoneFailures(live);
+    renderThroughputHeatmap(live);
+    renderDriverHourly(live);
 
     hideLoader();
   } catch (e) {
@@ -3400,6 +3633,186 @@ function renderZonePerf(rows) {
   }).join('');
 }
 
+/* ===================== Operational Reports (Analytics tab) =====================
+ * All five renderers below are pure functions of the same `live` (non-voided)
+ * row set already fetched by loadAnalytics() for the selected period + branch
+ * scope. They add zero Firestore reads and never mutate shared state, so they
+ * cannot affect the existing charts, tables, or any other tab.
+ * Peak analysis keys on handover_ts (dispatch time) — present on every order.
+ */
+const _fmtHour = h => String(h).padStart(2, '0') + ':00';
+
+// 1) Peak Times per Zone — busiest handover hour for each zone.
+function renderZonePeak(rows) {
+  const groups = {};
+  rows.forEach(r => {
+    const d = tsToDate(r.handover_ts); if (!d) return;
+    const k = r.zone_id || 'unknown';
+    if (!groups[k]) groups[k] = { name: r.zone_name, store_id: r.store_id, total: 0, hours: new Array(24).fill(0) };
+    const g = groups[k];
+    g.total++;
+    g.hours[d.getHours()]++;
+  });
+  const list = Object.values(groups).sort((a, b) => b.total - a.total);
+  const tbody = $('#zone-peak-body');
+  if (list.length === 0) { tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No data</td></tr>'; return; }
+  tbody.innerHTML = list.map(g => {
+    let peakHour = 0, peakCount = 0;
+    g.hours.forEach((c, h) => { if (c > peakCount) { peakCount = c; peakHour = h; } });
+    const share = g.total ? Math.round(peakCount / g.total * 100) : 0;
+    return `<tr>
+      <td>${escapeHtml(g.name)}</td>
+      <td>${escapeHtml(_storesMap[g.store_id]?.name || g.store_id)}</td>
+      <td class="mono">${peakCount > 0 ? _fmtHour(peakHour) : '—'}</td>
+      <td>${peakCount}</td>
+      <td>${g.total}</td>
+      <td>${share}%</td>
+    </tr>`;
+  }).join('');
+}
+
+// 2) Order Volumes during Peak Times — hourly volume across the whole scope.
+//    "Peak" = any active hour at >=75% of the busiest hour's volume.
+function renderPeakVolumes(rows) {
+  const hours = Array.from({ length: 24 }, () => ({ total: 0, delivered: 0, failed: 0 }));
+  rows.forEach(r => {
+    const d = tsToDate(r.handover_ts); if (!d) return;
+    const b = hours[d.getHours()];
+    b.total++;
+    if (r.status === 'Delivered' || r.status === 'Partially Delivered') b.delivered++;
+    else if (['Returned', 'No Answer', 'Postponed'].includes(r.status)) b.failed++;
+  });
+  const grand = hours.reduce((a, b) => a + b.total, 0);
+  const maxVol = hours.reduce((m, b) => Math.max(m, b.total), 0);
+  const threshold = maxVol * 0.75;
+  const summary = $('#peak-vol-summary');
+  const tbody = $('#peak-vol-body');
+  if (grand === 0) {
+    summary.innerHTML = '';
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No data</td></tr>';
+    return;
+  }
+  const peakHours = [];
+  hours.forEach((b, h) => { if (b.total > 0 && b.total >= threshold) peakHours.push(h); });
+  const peakVol = peakHours.reduce((a, h) => a + hours[h].total, 0);
+  const peakShare = grand ? Math.round(peakVol / grand * 100) : 0;
+  summary.innerHTML = `<strong>🔥 Peak hours:</strong> ${peakHours.map(_fmtHour).join(', ') || '—'} `
+    + `· carrying <strong>${peakVol.toLocaleString()}</strong> of ${grand.toLocaleString()} orders `
+    + `(<strong>${peakShare}%</strong> of volume)`;
+  const activeRows = hours.map((b, h) => ({ h, ...b })).filter(x => x.total > 0);
+  tbody.innerHTML = activeRows.map(x => {
+    const isPeak = x.total >= threshold;
+    const pct = grand ? Math.round(x.total / grand * 100) : 0;
+    return `<tr${isPeak ? ' style="background:var(--warning-bg);"' : ''}>
+      <td class="mono">${_fmtHour(x.h)}</td>
+      <td>${x.total}</td>
+      <td>${pct}%</td>
+      <td>${x.delivered}</td>
+      <td>${x.failed}</td>
+      <td style="text-align:center;">${isPeak ? '🔥' : ''}</td>
+    </tr>`;
+  }).join('');
+}
+
+// 3) Failed / Returned Analysis by Zone.
+function renderZoneFailures(rows) {
+  const groups = {};
+  rows.forEach(r => {
+    const k = r.zone_id || 'unknown';
+    if (!groups[k]) groups[k] = { name: r.zone_name, store_id: r.store_id, total: 0, returned: 0, noAnswer: 0, postponed: 0 };
+    const g = groups[k];
+    g.total++;
+    if (r.status === 'Returned') g.returned++;
+    else if (r.status === 'No Answer') g.noAnswer++;
+    else if (r.status === 'Postponed') g.postponed++;
+  });
+  const list = Object.values(groups)
+    .map(g => { const failed = g.returned + g.noAnswer + g.postponed; return Object.assign(g, { failed, rate: g.total ? failed / g.total : 0 }); })
+    .filter(g => g.total > 0)
+    .sort((a, b) => b.failed - a.failed || b.rate - a.rate);
+  const tbody = $('#zone-fail-body');
+  if (list.length === 0) { tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No data</td></tr>'; return; }
+  tbody.innerHTML = list.map(g => {
+    const ratePct = Math.round(g.rate * 100);
+    const rateColor = ratePct >= 25 ? 'var(--error)' : (ratePct >= 10 ? 'var(--warning)' : 'var(--success)');
+    return `<tr>
+      <td>${escapeHtml(g.name)}</td>
+      <td>${escapeHtml(_storesMap[g.store_id]?.name || g.store_id)}</td>
+      <td>${g.total}</td>
+      <td>${g.returned}</td>
+      <td>${g.noAnswer}</td>
+      <td>${g.postponed}</td>
+      <td>${g.failed}</td>
+      <td style="color:${rateColor};font-weight:600;">${ratePct}%</td>
+    </tr>`;
+  }).join('');
+}
+
+// 4) Hourly Throughput Heatmap — orders per hour by branch (color-scaled).
+function renderThroughputHeatmap(rows) {
+  const branches = {};
+  let maxCell = 0;
+  rows.forEach(r => {
+    const d = tsToDate(r.handover_ts); if (!d) return;
+    const k = r.store_id || 'unknown';
+    if (!branches[k]) branches[k] = { name: _storesMap[k]?.name || k, hours: new Array(24).fill(0), total: 0 };
+    const b = branches[k];
+    const h = d.getHours();
+    b.hours[h]++; b.total++;
+    if (b.hours[h] > maxCell) maxCell = b.hours[h];
+  });
+  const list = Object.values(branches).sort((a, b) => b.total - a.total);
+  const container = $('#throughput-heatmap');
+  if (list.length === 0) { container.innerHTML = '<div class="empty-state">No data</div>'; return; }
+  const headCells = Array.from({ length: 24 }, (_, h) => `<th style="text-align:center;padding:6px 4px;font-size:10px;">${String(h).padStart(2, '0')}</th>`).join('');
+  const bodyRows = list.map(g => {
+    const cells = g.hours.map(c => {
+      const intensity = maxCell ? c / maxCell : 0;
+      const bg = c === 0 ? 'transparent' : `rgba(178,32,37,${(0.12 + intensity * 0.78).toFixed(3)})`;
+      const color = intensity > 0.55 ? '#fff' : 'var(--text)';
+      return `<td style="text-align:center;padding:6px 4px;background:${bg};color:${color};font-size:11px;">${c || ''}</td>`;
+    }).join('');
+    return `<tr><td style="white-space:nowrap;font-weight:600;">${escapeHtml(g.name)}</td>${cells}<td style="text-align:center;font-weight:700;">${g.total}</td></tr>`;
+  }).join('');
+  container.innerHTML = `<table class="data" style="min-width:900px;">
+    <thead><tr><th style="text-align:left;">Branch</th>${headCells}<th style="text-align:center;">Total</th></tr></thead>
+    <tbody>${bodyRows}</tbody>
+  </table>`;
+}
+
+// 5) Driver Productivity by Hour — deliveries + each driver's busiest hour.
+function renderDriverHourly(rows) {
+  const groups = {};
+  rows.forEach(r => {
+    if (!(r.status === 'Delivered' || r.status === 'Partially Delivered')) return;
+    const d = tsToDate(r.handover_ts); if (!d) return;
+    const k = r.agent_id || 'unknown';
+    if (!groups[k]) groups[k] = { name: r.agent_name || k, id: k, store_id: r.store_id, deliv: 0, hours: new Array(24).fill(0), durs: [] };
+    const g = groups[k];
+    g.deliv++;
+    g.hours[d.getHours()]++;
+    if (typeof r.duration_minutes === 'number') g.durs.push(r.duration_minutes);
+  });
+  const list = Object.values(groups).sort((a, b) => b.deliv - a.deliv);
+  const tbody = $('#driver-hourly-body');
+  if (list.length === 0) { tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No data</td></tr>'; return; }
+  tbody.innerHTML = list.map(g => {
+    let peakHour = 0, peakCount = 0;
+    g.hours.forEach((c, h) => { if (c > peakCount) { peakCount = c; peakHour = h; } });
+    const activeHours = g.hours.filter(c => c > 0).length;
+    const avg = g.durs.length ? Math.round(g.durs.reduce((a, b) => a + b, 0) / g.durs.length) : null;
+    return `<tr>
+      <td>${escapeHtml(g.name)} <span class="mono" style="color:var(--muted);font-size:11px">${escapeHtml(g.id)}</span></td>
+      <td>${escapeHtml(_storesMap[g.store_id]?.name || g.store_id)}</td>
+      <td>${g.deliv}</td>
+      <td class="mono">${peakCount > 0 ? _fmtHour(peakHour) : '—'}</td>
+      <td>${peakCount}</td>
+      <td>${activeHours}</td>
+      <td>${avg != null ? formatDuration(avg) : '—'}</td>
+    </tr>`;
+  }).join('');
+}
+
 /* ===================== Reports Tab ===================== */
 /**
  * Fetch approved inter-branch transfers for the Driver Payroll report.
@@ -3559,9 +3972,7 @@ async function generateReport() {
         const g = groups[k];
         if (r.status === 'Delivered') g.delivered++;
         if (r.status === 'Partially Delivered') g.partial++;
-        if (['Delivered', 'Partially Delivered', 'Returned', 'No Answer', 'Postponed'].includes(r.status)) {
-          g.revenue += Number(r.shipping_fee)||0;
-        }
+        g.revenue += revenueFeeForRow(r);
         if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
           const amt = Number(r.amount_collected)||0;
           if (r.payment_method && /cash/i.test(r.payment_method)) g.cash += amt;
@@ -3671,9 +4082,7 @@ async function generateReport() {
         const k = r.store_id;
         if (!gr[k]) gr[k] = { name:_storesMap[k]?.name||k, total:0, deliv:0, fail:0, durs:[], rev:0 };
         const g = gr[k]; g.total++;
-        if (['Delivered', 'Partially Delivered', 'Returned', 'No Answer', 'Postponed'].includes(r.status)) {
-          g.rev += Number(r.shipping_fee)||0;
-        }
+        g.rev += revenueFeeForRow(r);
         if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
           g.deliv++;
           if (typeof r.duration_minutes === 'number') g.durs.push(r.duration_minutes);
@@ -3693,9 +4102,7 @@ async function generateReport() {
         const k = r.zone_id || 'unknown';
         if (!gr[k]) gr[k] = { name:r.zone_name, store:_storesMap[r.store_id]?.name||r.store_id, total:0, deliv:0, durs:[], rev:0 };
         const g = gr[k]; g.total++;
-        if (['Delivered', 'Partially Delivered', 'Returned', 'No Answer', 'Postponed'].includes(r.status)) {
-          g.rev += Number(r.shipping_fee)||0;
-        }
+        g.rev += revenueFeeForRow(r);
         if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
           g.deliv++; 
           if (typeof r.duration_minutes === 'number') g.durs.push(r.duration_minutes);
@@ -4592,10 +4999,17 @@ function wireUp() {
   // the browser's native <a href target="_blank"> behavior. We skip
   // activateTab on them — otherwise clicking would also call
   // activateTab(undefined), clearing the current tab's active state.
-  $$('.nav-item').forEach(a => a.addEventListener('click', () => {
+  $$('.nav-item').forEach(a => a.addEventListener('click', e => {
     if (a.dataset.external || !a.dataset.tab) return;  // external link: let browser handle it
-    activateTab(a.dataset.tab);
+    // Modified click → let the browser open a new tab/window via the href.
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    const tab = a.dataset.tab;
+    if (('#/' + tab) === location.hash) activateTab(tab);  // already here: refresh in place
+    else location.hash = '#/' + tab;                       // navigate → hashchange → routeFromHash
   }));
+  // Back/Forward and deep-links (new tab / refresh) both flow through the router.
+  window.addEventListener('hashchange', routeFromHash);
   $('#btn-logout').addEventListener('click', handleLogout);
   $('#btn-mobile-menu').addEventListener('click', () => {
     $('#sidebar').classList.add('open');
@@ -4662,6 +5076,8 @@ function wireUp() {
     if (act === 'view')   openOrderDetails(key);
     if (act === 'void')   openVoidModal(key, false);
     if (act === 'reopen') openVoidModal(key, true);
+    if (act === 'return-approve') decideOrderReturn(key, 'Approved');
+    if (act === 'return-reject')  decideOrderReturn(key, 'Rejected');
   });
   // Pagination
   $('#orders-pagination').addEventListener('click', e => {
@@ -4673,7 +5089,7 @@ function wireUp() {
     else _ordersPage = Math.max(1, Math.min(pages, parseInt(v,10)||1));
     renderOrdersTable();
   });
-  $('#btn-go-orders').addEventListener('click', () => activateTab('orders'));
+  $('#btn-go-orders').addEventListener('click', () => navigateTo('orders'));
 
   // Dashboard "Pending Transfers" panel — click handlers.
   $('#dash-pending-tf-body').addEventListener('click', e => {
@@ -4682,7 +5098,7 @@ function wireUp() {
       openTransferModal(btn.dataset.id, false);
     }
   });
-  $('#btn-dash-tf-all').addEventListener('click', () => activateTab('transfers'));
+  $('#btn-dash-tf-all').addEventListener('click', () => navigateTo('transfers'));
 
   // Order details modal actions
   $('#modal-order-foot').addEventListener('click', e => {

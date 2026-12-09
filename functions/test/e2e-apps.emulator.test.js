@@ -273,7 +273,7 @@ async function seed() {
     await page.fill("#user-display", "Mona");
     await page.fill("#user-email", "mona@bloom.test");
     await page.click("#btn-save-user");
-    const mona = await waitFor(async () => !(await db.collection("users").where("username_lc", "==", "mona.k").get()).empty);
+    const mona = await waitFor(async () => !(await db.collection("users").where("username_lc", "==", "mona.k").get()).empty, 45000); // first saveUser call cold-starts the functions emulator worker
     const mDoc = mona ? (await db.collection("users").where("username_lc", "==", "mona.k").get()).docs[0] : null;
     ok(!!mDoc && !("passcode" in mDoc.data()) && mDoc.id !== "864200" && (await db.doc(`user_secrets/${mDoc.id}`).get()).exists, "admin: Add User goes through saveUser (hashed passcode, random id)");
     ok(await waitFor(() => page.evaluate(() => document.getElementById("users-body").innerText.includes("Mona.K"))), "admin: new user listed");
@@ -466,6 +466,99 @@ async function seed() {
     ok(await waitFor(async () => !(await db.doc(`handover_log/260136803_${today}`).get()).exists), "6b: handed-over order deleted after the Bloom confirm dialog");
     ok(errors.length === 0, "6b: no page errors " + errors.join(" | "));
     await ctx.close();
+  }
+
+  // ---------------- FEATURE PARITY PORTS (Step 6c) ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    const retKey = `260139001_${today}`, dlvKey = `260139002_${today}`;
+    await db.doc("zones/Z6C").set({name: "Zone 6C", price: 50, delivery_percentage: 100, sla_minutes: 60, store_id: "Online", status: "active"});
+    await db.doc("orders/6784571609001").set({shopifyOrderName: "#B260139001", total_price: "120.00", financial_status: "pending",
+      customer: {first_name: "Omar", last_name: "Z", phone: "01000000001"}, shipping_address: {address1: "5 Tahrir", city: "Cairo"}, line_items: [{}]});
+    await db.doc(`handover_log/${retKey}`).set({order_id: "260139001", store_id: "Online", agent_id: "DRV1", zone_id: "Z6C", zone_name: "Zone 6C",
+      status: "Handed Over", handover_ts: T, handover_by: "os.mgr"});
+    await db.doc(`handover_log/${dlvKey}`).set({order_id: "260139002", store_id: "Online", agent_id: "DRV1", zone_id: "Z6C", zone_name: "Zone 6C",
+      status: "Delivered", handover_ts: T, handover_by: "os.mgr"});
+    await db.doc(`delivery_confirm/${dlvKey}`).set({order_id: "260139002", agent_id: "DRV1", store_id: "Online", zone_id: "Z6C", status: "Delivered",
+      amount_collected: 200, payment_method: "Cash", confirm_ts: T, duration_minutes: 30, sla_status: "On Time", handover_ref: dlvKey});
+
+    // Driver records a RETURN → saved as Pending manager approval
+    {
+      const {ctx, page, errors} = await newPage(browser);
+      await page.goto(ORIGIN + "delivery.html");
+      await ready(page, "delivery.html");
+      await page.fill("#login-passcode", "7001");
+      await page.click("#btn-login");
+      ok(await waitFor(() => page.evaluate(() => document.getElementById("assigned-orders-list").innerText.includes("Omar Z"))), "6c: driver sees the assigned order");
+      await page.locator(".order-assign-card", {hasText: "Omar Z"}).locator("button").click();
+      await page.waitForTimeout(800);
+      await page.click('.status-card[data-status="Returned"]');
+      await page.click("#btn-submit");
+      ok(await waitFor(async () => ((await db.doc(`delivery_confirm/${retKey}`).get()).data() || {}).status === "Returned"), "6c: driver return saved " + await page.evaluate(() => document.getElementById("submit-error").textContent));
+      const rc = (await db.doc(`delivery_confirm/${retKey}`).get()).data() || {};
+      ok(rc.return_approval_status === "Pending" && rc.fee_finalized === false, "6c: return saved as Pending manager approval");
+      const dc = (await db.doc(`delivery_confirm/${dlvKey}`).get()).data() || {};
+      ok(!("return_approval_status" in dc), "6c: non-return confirmations keep their old shape");
+      // Cash settlement from the driver's history
+      await page.click("#btn-new-order");
+      await page.waitForTimeout(500);
+      await page.click('.tab-btn[data-tab="history"]');
+      await page.waitForTimeout(500);
+      await page.click("#btn-hist-search");
+      ok(await waitFor(() => page.evaluate((k) => !!document.querySelector(`.settle-cb[data-key="${k}"]`), dlvKey)), "6c: settle checkbox on delivered orders");
+      ok(!(await page.evaluate((k) => !!document.querySelector(`.settle-cb[data-key="${k}"]`), retKey)), "6c: no settle checkbox on returns");
+      await page.check(`.settle-cb[data-key="${dlvKey}"]`);
+      await page.click(`.settle-save[data-key="${dlvKey}"]`);
+      ok(await waitFor(async () => ((await db.doc(`delivery_confirm/${dlvKey}`).get()).data() || {}).cash_settled === true), "6c: saveSettlement writes cash_settled");
+      ok(errors.length === 0, "6c: delivery no page errors " + errors.join(" | "));
+      await ctx.close();
+    }
+
+    // Manager: hash routing, Orders summary cards, return approve, analytics
+    {
+      const {ctx, page, errors} = await newPage(browser);
+      await page.goto(ORIGIN + "admin.html");
+      await ready(page, "admin.html");
+      await page.fill("#login-username", "os.mgr");
+      await page.fill("#login-passcode", "2222");
+      await page.click("#btn-login");
+      ok(await waitFor(() => page.evaluate(() => document.getElementById("view-app").classList.contains("active"))), "6c: manager signed in to admin");
+      const activeTab = () => page.evaluate(() => (document.querySelector(".tab-panel.active") || {}).id);
+      await page.click('.nav-item[data-tab="orders"]');
+      ok(await waitFor(async () => page.url().endsWith("#/orders") && (await activeTab()) === "tab-orders"), "6c: nav click sets #/orders");
+      ok(await page.evaluate(() => document.querySelector('.nav-item[data-tab="payout"]').getAttribute("href") === "#/payout"), "6c: nav items carry #/ links (open in new tab)");
+      ok(await waitFor(() => page.evaluate(() => document.getElementById("orders-body").innerText.includes("260139001"))), "6c: return listed in Orders");
+      const rev = async () => page.evaluate(() => parseFloat(document.getElementById("of-kpi-revenue").textContent.replace(/[^\d.]/g, "")) || 0);
+      const before = await rev();
+      ok(before >= 50 && await page.evaluate(() => document.getElementById("of-kpi-total").textContent !== "—"), "6c: Orders summary cards filled");
+      ok(await page.evaluate(() => document.getElementById("orders-body").innerText.includes("Return pending")), "6c: pending return labelled in Orders");
+      ok(await page.evaluate((k) => !!document.querySelector(`[data-act="return-approve"][data-key="${k}"]`), retKey), "6c: Approve / Reject buttons on the pending return");
+      const payoutBefore = (await db.collection("agent_payout").get()).size;
+      await page.click(`[data-act="return-approve"][data-key="${retKey}"]`);
+      ok(await waitFor(async () => ((await db.doc(`delivery_confirm/${retKey}`).get()).data() || {}).return_approval_status === "Approved"), "6c: approve writes Approved to delivery_confirm");
+      const hl = (await db.doc(`handover_log/${retKey}`).get()).data() || {};
+      ok(hl.return_approval_status === "Approved" && hl.fee_finalized === true && hl.order_id === "260139001", "6c: handover_log mirrors the decision (Shopify key intact)");
+      ok(await waitFor(async () => (await rev()) === before + 50), "6c: approved return fee now counts in revenue (+50)");
+      ok(!(await page.evaluate((k) => !!document.querySelector(`[data-act="return-approve"][data-key="${k}"]`), retKey)), "6c: buttons gone after the decision");
+      ok((await db.collection("agent_payout").get()).size === payoutBefore, "6c: approving a return never writes agent_payout (no double count)");
+      // Deep link + Back + role guard
+      await page.goto(ORIGIN + "admin.html#/analytics");
+      ok(await waitFor(async () => (await activeTab()) === "tab-analytics"), "6c: #/analytics deep link opens Analytics after refresh");
+      ok(await waitFor(() => page.evaluate(() => document.getElementById("zone-peak-body").innerText.includes("Zone 6C"))), "6c: Peak Times per Zone rendered");
+      ok(await page.evaluate(() => document.getElementById("zone-fail-body").innerText.includes("Zone 6C")), "6c: Failed / Returned by Zone rendered");
+      ok(await page.evaluate(() => !!document.querySelector("#throughput-heatmap table") || document.getElementById("throughput-heatmap").innerText.length > 0), "6c: throughput heatmap rendered");
+      ok(await page.evaluate(() => document.getElementById("driver-hourly-body").innerText.includes("DRV1")), "6c: driver productivity by hour rendered");
+      ok(await page.evaluate(() => !/Loading\.\.\./.test(document.getElementById("peak-vol-body").innerText)), "6c: peak volumes rendered");
+      await page.click('.nav-item[data-tab="users"]');
+      ok(await waitFor(async () => (await activeTab()) === "tab-users"), "6c: switch to Users");
+      await page.goBack();
+      ok(await waitFor(async () => (await activeTab()) === "tab-analytics"), "6c: Back returns to Analytics");
+      await page.evaluate(() => { location.hash = "#/branches"; });
+      ok(await waitFor(async () => (await activeTab()) === "tab-dashboard"), "6c: store_admin deep link to a super-admin tab falls back to Dashboard");
+      ok(errors.length === 0, "6c: admin no page errors " + errors.join(" | "));
+      await ctx.close();
+    }
   }
 
   // ---------------- PASSCODE RESET (Step 6a) ----------------

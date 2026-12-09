@@ -2095,10 +2095,16 @@
         finalDuration = durationMin;
         finalSLA      = slaStatus;
 
+        // RETURN APPROVAL GATE (ported from branches) — a "Returned" outcome is
+        // routed to a pending state so the manager approves it in admin.html
+        // BEFORE its shipping fee counts toward revenue. Every other outcome is
+        // written exactly as before.
+        const isReturn = _selectedStatus === 'Returned';
+
         const batch = writeBatch(db);
 
-        // Write delivery_confirm doc (full audit record)
-        batch.set(confirmRef, {
+        // Base delivery_confirm payload — unchanged shape for non-returns.
+        const confirmPayload = {
           order_id:         orderId,
           agent_id:         _session.agent_id,
           agent_name:       _session.name,
@@ -2114,7 +2120,18 @@
           duration_minutes: durationMin,
           sla_status:       slaStatus,
           handover_ref:     docKey                      // backlink for joins in admin
-        });
+        };
+
+        // Only RETURNS carry the approval fields: Pending + not finalized.
+        if (isReturn) {
+          confirmPayload.return_approval_status = 'Pending';
+          confirmPayload.fee_finalized          = false;
+          confirmPayload.return_approved_by     = null;
+          confirmPayload.return_approved_at     = null;
+        }
+
+        // Write delivery_confirm doc (full audit record)
+        batch.set(confirmRef, confirmPayload);
 
         // Update handover_log status (Firestore rules will allow ONLY status + last_updated)
         batch.update(handoverRef, {
@@ -2128,7 +2145,9 @@
 
         // Populate success view + transition
         document.getElementById('success-order-id').textContent = orderId;
-        document.getElementById('success-status').textContent   = STATUS_LABELS_AR[_selectedStatus] || _selectedStatus;
+        document.getElementById('success-status').textContent   =
+          (STATUS_LABELS_AR[_selectedStatus] || _selectedStatus)
+          + (isReturn ? ' — قيد مراجعة المدير' : '');
         document.getElementById('success-duration').textContent = formatDurationAr(finalDuration);
 
         const amtRow = document.getElementById('success-amount-row');
@@ -2149,6 +2168,9 @@
         showView('success');
         beep();
         vibrate([80, 40, 80]);
+        if (isReturn) {
+          showToast('تم تسجيل المرتجع — في انتظار موافقة المدير', 'warning', 4000);
+        }
 
       } catch(err) {
         hideLoader();
@@ -2351,12 +2373,29 @@
           const dur      = formatDurationAr(d.duration_minutes || 0);
           const slaIcon  = d.sla_status === 'On Time' ? '✓' : '⚠';
 
+          // --- Cash settlement (تسوية العهدة): Delivered orders only. ---
+          // Pre-checks the box from the existing settlement field, mirroring the
+          // Handover app's reader (cash_settled / settled / settlement_status).
+          const isDelivered = d.status === 'Delivered';
+          const isSettled   = d.cash_settled === true || d.settled === true
+                              || d.settlement_status === 'settled';
+          const settleBlock = isDelivered ? `
+                <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);">
+                    <input type="checkbox" class="settle-cb" data-key="${escapeHtml(d.id)}" ${isSettled ? 'checked' : ''}>
+                    تم تسوية العهدة
+                  </label>
+                  <button type="button" class="btn btn-outline btn-sm settle-save" data-key="${escapeHtml(d.id)}">حفظ</button>
+                </div>` : '';
+
+
           return `
             <div class="history-item">
               <div class="history-order">#${escapeHtml(d.order_id)}</div>
               <div class="history-details">
                 ${dateStr} ${time} · ${dur} ${slaIcon}<br>
                 ${amount} ${pmt}
+                ${settleBlock}
               </div>
               <div class="history-status ${cssClass}">${escapeHtml(statusAr)}</div>
             </div>
@@ -2375,6 +2414,28 @@
       setDefaultHistoryDates();
       document.getElementById('hist-zone').value = '';
       loadHistory();
+    }
+
+    /**
+     * Cash settlement (تسوية العهدة): mark/unmark a delivered order's cash as
+     * settled. Writes ONLY { cash_settled, last_updated } so it satisfies the
+     * delivery_confirm update-rule whitelist. The Handover app already reads
+     * cash_settled to render its settlement badge — no Handover change needed.
+     */
+    async function saveSettlement(docKey, checked, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        await updateDoc(doc(db, 'delivery_confirm', docKey), {
+          cash_settled: checked,
+          last_updated: serverTimestamp()
+        });
+        showToast('تم حفظ حالة التسوية', 'success');
+      } catch (err) {
+        console.error('[Bloom Delivery] settlement save error:', err);
+        showToast('تعذّر حفظ التسوية', 'error');
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
     }
 
     function arabicPayment(method) {
@@ -2944,6 +3005,13 @@
       // --- History filters ---
       document.getElementById('btn-hist-search').addEventListener('click', loadHistory);
       document.getElementById('btn-hist-reset').addEventListener('click', resetHistoryFilters);
+      // Cash settlement Save — delegated so it survives history list re-renders.
+      document.getElementById('history-body').addEventListener('click', (e) => {
+        const btn = e.target.closest('.settle-save');
+        if (!btn) return;
+        const cb = btn.parentElement.querySelector('.settle-cb');
+        saveSettlement(btn.dataset.key, !!(cb && cb.checked), btn);
+      });
 
       // --- Transfer ---
       document.getElementById('btn-trf-submit').addEventListener('click', submitTransfer);
