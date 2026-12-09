@@ -742,13 +742,14 @@ async function loadRules() {
     await db.doc("agents/DRV5").set({agent_id: "DRV5", name: "Driver Five", store_id: "Online", status: "active"});
     await db.doc("agent_secrets/DRV5").set({agent_id: "DRV5", store_id: "Online", password: "7005"});
     const CASES = [
-      ["260170001", {financialStatus: "pending", paymentGatewayNames: ["Cash on Delivery (COD)"]}, "كاش عند الاستلام"],
-      ["260170002", {financialStatus: "pending", paymentGatewayNames: ["Credit Card on Delivery"]}, "كريدت كارد عند الاستلام"],
-      ["260170003", {financialStatus: "pending", paymentGatewayNames: ["valU"]}, "مدفوع"],
-      ["260170004", {financialStatus: "paid", paymentGatewayNames: ["Paymob"]}, "مدفوع"],
-      ["260170005", {financialStatus: "pending", paymentGatewayNames: ["DiskWired Bank Points"]}, "نقاط بنك"],
-      ["260170006", {financial_status: "pending", tags: "card on delivery, vip"}, "كريدت كارد عند الاستلام"],
-      ["260170007", {financial_status: "pending"}, "كاش عند الاستلام"],
+      ["260170001", {financialStatus: "pending", tags: "Cash on Delivery"}, "كاش عند الاستلام"],
+      ["260170002", {financialStatus: "pending", tags: "VIP, Credit Card on Delivery"}, "كريدت كارد عند الاستلام"],
+      ["260170003", {financialStatus: "pending", tags: "cib/alahly/banquemisr points"}, "نقاط بنك"],
+      ["260170004", {financialStatus: "paid", tags: "Credit Card on Delivery"}, "مدفوع"],
+      ["260170005", {financialStatus: "paid", paymentGatewayNames: ["valU"]}, "مدفوع"],
+      ["260170006", {financial_status: "pending", paymentGatewayNames: ["Credit Card on Delivery"]}, "كريدت كارد عند الاستلام"],
+      ["260170007", {financial_status: "pending", paymentGatewayNames: ["valU"], tags: "points, card on delivery"}, "كاش عند الاستلام"],
+      ["260170008", {financial_status: "pending"}, "كاش عند الاستلام"],
     ];
     for (const [id, pay] of CASES) {
       await db.doc(`orders/9${id}`).set({shopifyOrderName: "#B" + id, total_price: "80", customer: {first_name: "P", last_name: id, phone: "01022222222"},
