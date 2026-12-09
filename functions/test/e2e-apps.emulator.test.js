@@ -341,6 +341,20 @@ async function loadRules() {
     await page.evaluate(() => localStorage.setItem("bloom_os_ms", JSON.stringify({passcode: "2222", username: "os.mgr", store_id: "Online", role: "store_admin", email: "mgr@bloom.test", uid: "someone-else"})));
     await page.reload();
     ok(await waitFor(async () => JSON.parse((await ls(page)).bloom_os_ms || "{}").passcode === "1111"), "admin: stale cached session discarded, rebuilt for the signed-in user");
+    // Branch codes keep their exact case (main system has lower-case codes like store_01)
+    await page.goto(ORIGIN + "admin.html#/branches");
+    await page.waitForTimeout(1500);
+    for (const [code, name, status] of [["store_01", "Bloom Maadi", "active"], ["OS05", "Online Store", "inactive"]]) {
+      await page.click("#btn-add-branch");
+      await page.fill("#branch-storeid", code);
+      await page.fill("#branch-name", name);
+      await page.selectOption("#branch-status", status);
+      await page.click("#btn-save-branch");
+      await waitFor(async () => (await db.doc(`stores/${code}`).get()).exists);
+    }
+    const st = (await db.doc("stores/store_01").get()).data() || {};
+    ok(st.name === "Bloom Maadi" && st.status === "active" && !(await db.doc("stores/STORE_01").get()).exists, "admin: branch code saved with exact case (store_01, not STORE_01)");
+    ok(((await db.doc("stores/OS05").get()).data() || {}).status === "inactive", "admin: branch can be created inactive");
     await ctx.close();
   }
 
@@ -759,6 +773,11 @@ async function loadRules() {
     ok(await waitFor(() => page.evaluate((c) => { const b = document.querySelector(c + ' [data-act="tr"]'); return !!b && !b.disabled && b.textContent.includes("إعادة الترجمة"); }, card("260160006"))), "translate: button becomes a retry");
     await page.click(card("260160006") + ' [data-act="tr"]');
     ok(await waitFor(() => page.evaluate((c) => !!document.querySelector(c + " .tr-out"), card("260160006"))), "translate: retry succeeds and shows the Arabic");
+    // Transfer tab: active branches listed by exact code, inactive (OS05) hidden, own store preselected
+    await page.click("#btn-back-to-list").catch(() => {});
+    await page.click('.tab-btn[data-tab="transfer"]');
+    ok(await waitFor(() => page.evaluate(() => [...document.querySelectorAll("#trf-to option")].some((o) => o.value === "store_01" && o.textContent === "Bloom Maadi"))), "transfer: branch dropdown lists store_01 / Bloom Maadi");
+    ok(await page.evaluate(() => ![...document.querySelectorAll("#trf-to option")].some((o) => o.value === "OS05") && document.getElementById("trf-from").value === "Online"), "transfer: inactive OS05 hidden; 'from' preselects Online");
     ok(errors.length === 0, "translate: no page errors " + errors.join(" | "));
     await ctx.close();
   }

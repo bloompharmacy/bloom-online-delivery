@@ -374,7 +374,7 @@
              style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
       <button class="btn-login" id="btn-send-reset" style="margin-top:6px">Email me a reset link</button>
     </div>
-    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.1 (Online parity + Reassigned)</span></div>
+    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.2 (Online parity + Reassigned + exact-case branch codes)</span></div>
   </div>
 </div>
 
@@ -1064,8 +1064,8 @@
       <input type="hidden" id="branch-edit-storeid" value="">
       <div class="form-group">
         <label class="form-label">Branch Code * (permanent, e.g. WN01)</label>
-        <input type="text" class="form-control" id="branch-storeid" autocomplete="off" maxlength="20" placeholder="e.g. WN01" style="text-transform:uppercase;">
-        <div style="font-size:11px;color:var(--muted);margin-top:4px;">2–20 characters. Letters, digits, and underscore only. <strong>Cannot be changed later.</strong> This code is the foreign key referenced by every order, driver, user, zone, and transfer.</div>
+        <input type="text" class="form-control" id="branch-storeid" autocomplete="off" maxlength="20" placeholder="e.g. WN01">
+        <div style="font-size:11px;color:var(--muted);margin-top:4px;">2–20 characters. Letters, digits, and underscore only; case is kept exactly as typed. <strong>Cannot be changed later.</strong> This code is the foreign key referenced by every order, driver, user, zone, and transfer.</div>
       </div>
       <div class="form-group">
         <label class="form-label">Display Name *</label>
@@ -1134,7 +1134,7 @@
        the row is de-duplicated under "Pending Approval" only.
      - super_admin sees everything across the system.
    =========================================================== */
-console.log('[Bloom Admin] Build: 2026-12-09 — v2.1 (Online parity + Reassigned status)');
+console.log('[Bloom Admin] Build: 2026-12-09 — v2.2 (Online parity + Reassigned status + exact-case branch codes)');
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, signOut,
@@ -4864,7 +4864,9 @@ async function saveBranch() {
 
   const editing  = !!$('#branch-edit-storeid').value;
   const storeIdOld = $('#branch-edit-storeid').value;
-  const storeIdRaw = ($('#branch-storeid').value || '').trim().toUpperCase();
+  // Case is kept exactly as typed so codes match the main Bloom Delivery
+  // system 1:1 (it has lower-case codes such as store_01).
+  const storeIdRaw = ($('#branch-storeid').value || '').trim();
   const name       = ($('#branch-name').value || '').trim();
   const status     = $('#branch-status').value;
 
@@ -4873,8 +4875,8 @@ async function saveBranch() {
   if (!['active','inactive'].includes(status)) return showErr(errEl, 'Invalid status.');
 
   if (!editing) {
-    if (!/^[A-Z0-9_]{2,20}$/.test(storeIdRaw)) {
-      return showErr(errEl, 'Branch code must be 2–20 chars: A–Z, 0–9, underscore. Letters auto-uppercase.');
+    if (!/^[A-Za-z0-9_]{2,20}$/.test(storeIdRaw)) {
+      return showErr(errEl, 'Branch code must be 2–20 chars: letters, digits, underscore (case is kept exactly as typed).');
     }
   }
 
@@ -5209,9 +5211,9 @@ function wireUp() {
     if (btn.dataset.act === 'branch-toggle') toggleBranchStatus(btn.dataset.id);
   });
   $('#btn-save-branch')?.addEventListener('click', saveBranch);
-  // Force-uppercase + sanitize the branch code on input
+  // Sanitize the branch code on input (case kept: must match the main system exactly)
   $('#branch-storeid')?.addEventListener('input', e => {
-    const cleaned = (e.target.value || '').toUpperCase().replace(/[^A-Z0-9_]/g, '');
+    const cleaned = (e.target.value || '').replace(/[^A-Za-z0-9_]/g, '');
     if (cleaned !== e.target.value) e.target.value = cleaned;
   });
 
