@@ -9,7 +9,7 @@ const {execFileSync} = require("child_process");
 const path = require("path");
 const admin = require("firebase-admin");
 const {initializeApp} = require("firebase/app");
-const {getAuth, connectAuthEmulator, signInAnonymously, signOut} = require("firebase/auth");
+const {getAuth, connectAuthEmulator, signInAnonymously, signOut, signInWithCustomToken, signInWithEmailAndPassword} = require("firebase/auth");
 const {getFunctions, connectFunctionsEmulator, httpsCallable} = require("firebase/functions");
 
 const PROJECT = process.env.GCLOUD_PROJECT || "demo-bloom-online";
@@ -138,6 +138,101 @@ async function seed() {
   const en = await ne.call("selfEnrollEmail", {email: "new.staff@bloom.com.eg", password: "secret123"});
   ok(en.ok && (await db.doc("users/5555").get()).data().email === "new.staff@bloom.com.eg", "selfEnrollEmail binds email to passcode-only user");
   await expectErr(ne.call("selfEnrollEmail", {email: "again@bloom.com.eg", password: "secret123"}), "failed-precondition", "selfEnrollEmail is one-time");
+
+  // ================= Step 6a: Username + Passcode =================
+  const userLogin = async (username, passcode) => {
+    const x = client(); await signInAnonymously(x.auth);
+    const r = await x.call("login", {kind: "user", identifier: username, secret: passcode});
+    await signInWithCustomToken(x.auth, r.token);
+    return {...x, res: r, claims: (await x.auth.currentUser.getIdTokenResult()).claims};
+  };
+  ok(!(await db.doc("user_secrets/u_staff").get()).exists, "6a: no hash before the first username login");
+  let ul = await userLogin("staff1", "3333");
+  ok(ul.res.token && !ul.auth.currentUser.isAnonymous && ul.claims.role === "staff" && ul.claims.passcode === "u_staff",
+    "6a: username + passcode (legacy passcode field) → custom token, real uid, claims");
+  const sec = (await db.doc("user_secrets/u_staff").get()).data();
+  ok(sec && sec.algo === "scrypt" && sec.hash && !JSON.stringify(sec).includes("3333"), "6a: first login hashes the passcode (lazy migration, no plain text)");
+  ok((await db.doc("users/u_staff").get()).data().username_lc === "staff1", "6a: username_lc added on first login");
+  ul = await userLogin("STAFF1", "3333");
+  ok(ul.claims.passcode === "u_staff", "6a: username is case-insensitive");
+  const uidA = ul.auth.currentUser.uid;
+  ul = await userLogin("staff1", "3333");
+  ok(ul.auth.currentUser.uid === uidA, "6a: the same user always gets the same uid");
+  c = client(); await signInAnonymously(c.auth);
+  await expectErr(c.call("login", {kind: "user", identifier: "3333"}), "permission-denied", "6a: passcode-only login refused once the account is hashed");
+  await expectErr(c.call("login", {kind: "user", identifier: "staff1", secret: "0000"}), "permission-denied", "6a: wrong passcode refused");
+  await expectErr(c.call("login", {kind: "user", identifier: "nobody", secret: "3333"}), "permission-denied", "6a: unknown username refused");
+  await expectErr(c.call("login", {kind: "user", identifier: "gone", secret: "4444"}), "permission-denied", "6a: inactive user refused");
+  for (let i = 0; i < 5; i++) await c.call("login", {kind: "user", identifier: "noemail", secret: "1"}).catch(() => {});
+  await expectErr(c.call("login", {kind: "user", identifier: "noemail", secret: "5555"}), "resource-exhausted", "6a: 5 misses lock the username");
+  ul = await userLogin("mgr", "2222");
+  ok(ul.claims.role === "store_admin" && ul.auth.currentUser.uid === prov.uid, "6a: provisioned manager signs in as their existing Auth user");
+  const mgr6 = ul;
+  const sa6 = await userLogin("sa", "1111");
+
+  // ---- saveUser ----
+  await expectErr(ul.call("saveUser", {username: "x", email: "x@b.eg", role: "staff", passcode: "1234"}), "invalid-argument", "saveUser: short username refused");
+  await expectErr(mgr6.call("saveUser", {username: "newbie", email: "bad", role: "staff", passcode: "1234"}), "invalid-argument", "saveUser: email required");
+  await expectErr(mgr6.call("saveUser", {username: "newbie", email: "n@bloom.eg", role: "staff", passcode: "12"}), "invalid-argument", "saveUser: passcode 4–10 digits");
+  await expectErr(mgr6.call("saveUser", {username: "Staff1", email: "n@bloom.eg", role: "staff", passcode: "1234"}), "already-exists", "saveUser: duplicate username refused (case-insensitive)");
+  await expectErr(mgr6.call("saveUser", {username: "newmgr", email: "n@bloom.eg", role: "store_admin", passcode: "1234"}), "permission-denied", "saveUser: store_admin cannot create a manager");
+  await expectErr(sa6.call("saveUser", {username: "newsa", email: "n@bloom.eg", role: "super_admin", passcode: "1234"}), "permission-denied", "saveUser: nobody creates a super admin");
+  await expectErr(sa6.call("saveUser", {docId: "1111", username: "sa.admin", email: "sa@bloom.com.eg", role: "store_admin"}), "permission-denied", "saveUser: super admin rows not editable");
+  const staffSess = await userLogin("staff1", "3333");
+  await expectErr(staffSess.call("saveUser", {username: "zzz", email: "z@bloom.eg", role: "staff", passcode: "1234"}), "permission-denied", "saveUser: staff cannot manage users");
+  const created = await mgr6.call("saveUser", {username: "Nour.A", display_name: "Nour", email: "Nour@Bloom.eg", role: "staff", passcode: "246810"});
+  const nd = (await db.doc(`users/${created.docId}`).get()).data();
+  ok(created.docId !== "246810" && nd.username === "Nour.A" && nd.username_lc === "nour.a" && nd.email === "nour@bloom.eg" && !("passcode" in nd) && nd.store_id === "Online",
+    "saveUser: new user has a random doc id, no passcode on the profile, store Online");
+  ok((await db.doc(`user_secrets/${created.docId}`).get()).exists && (await admin.auth().getUser(created.uid)).email === "nour@bloom.eg", "saveUser: passcode hashed + Auth identity with the email");
+  ul = await userLogin("nour.a", "246810");
+  ok(ul.claims.passcode === created.docId && ul.auth.currentUser.uid === created.uid, "saveUser: new user signs in with username + passcode");
+  await mgr6.call("saveUser", {docId: created.docId, username: "Nour.A", display_name: "Nour A", email: "nour@bloom.eg", role: "staff", status: "active"});
+  ul = await userLogin("nour.a", "246810");
+  ok(!!ul.res.token, "saveUser: edit with blank passcode keeps the passcode");
+  await mgr6.call("saveUser", {docId: created.docId, username: "Nour.A", email: "nour@bloom.eg", role: "staff", status: "active", passcode: "135790"});
+  c = client(); await signInAnonymously(c.auth);
+  await expectErr(c.call("login", {kind: "user", identifier: "nour.a", secret: "246810"}), "permission-denied", "saveUser: old passcode stops working after a change");
+  ul = await userLogin("nour.a", "135790");
+  ok(!!ul.res.token, "saveUser: new passcode works");
+  await mgr6.call("saveUser", {docId: created.docId, username: "Nour.A", email: "nour@bloom.eg", role: "staff", status: "inactive"});
+  ok((await admin.auth().getUser(created.uid)).disabled, "saveUser: deactivating disables the Auth user");
+  await expectErr(c.call("login", {kind: "user", identifier: "nour.a", secret: "135790"}), "permission-denied", "saveUser: inactive user cannot sign in");
+  await mgr6.call("saveUser", {docId: created.docId, username: "Nour.A", email: "nour@bloom.eg", role: "staff", status: "active"});
+  await expectErr(mgr6.call("saveUser", {username: "other", email: "nour@bloom.eg", role: "staff", passcode: "1234"}), "already-exists", "saveUser: email must be unique");
+
+  // ---- setOwnPasscode (reset page) ----
+  c = client(); await signInAnonymously(c.auth);
+  await expectErr(c.call("setOwnPasscode", {passcode: "1111"}), "permission-denied", "setOwnPasscode: anonymous caller refused");
+  ul = await userLogin("nour.a", "135790");
+  await expectErr(ul.call("setOwnPasscode", {passcode: "111222"}), "permission-denied", "setOwnPasscode: a passcode (custom token) session cannot use it");
+  await admin.auth().updateUser(created.uid, {password: "TmpReset-123456"}); // what confirmPasswordReset does
+  c = client();
+  await signInWithEmailAndPassword(c.auth, "nour@bloom.eg", "TmpReset-123456");
+  await expectErr(c.call("setOwnPasscode", {passcode: "12"}), "invalid-argument", "setOwnPasscode: 4–10 digits");
+  const so = await c.call("setOwnPasscode", {passcode: "975310"});
+  ok(so.ok && so.username === "Nour.A", "setOwnPasscode: fresh email sign-in sets the new passcode");
+  c = client(); await signInAnonymously(c.auth);
+  await expectErr(c.call("login", {kind: "user", identifier: "nour.a", secret: "135790"}), "permission-denied", "reset: old passcode refused");
+  ul = await userLogin("nour.a", "975310");
+  ok(!!ul.res.token, "reset: new passcode works");
+  let tmpWorks = true;
+  try { await signInWithEmailAndPassword(client().auth, "nour@bloom.eg", "TmpReset-123456"); } catch (e) { tmpWorks = false; }
+  ok(!tmpWorks, "reset: the throwaway password is replaced");
+
+  // ---- migrate-user-secrets.js ----
+  await db.doc("users/6666").set({username: "legacy6", role: "staff", store_id: "Online", status: "active"});
+  await db.doc("users/u_dup1").set({username: "Twin", role: "staff", store_id: "Online", status: "active", passcode: "7777", email: "t1@b.eg"});
+  await db.doc("users/u_dup2").set({username: "twin", role: "staff", store_id: "Online", status: "active", passcode: "8888", email: "t2@b.eg"});
+  const uscript = path.join(__dirname, "..", "scripts", "migrate-user-secrets.js");
+  const udry = execFileSync(process.execPath, [uscript, "--project", PROJECT], {env}).toString();
+  ok(/DRY RUN/.test(udry) && /DUPLICATE USERNAME \(cannot sign in\): 2/.test(udry) && !(await db.doc("user_secrets/6666").get()).exists, "user migration dry run reports duplicates, writes nothing");
+  const urun = execFileSync(process.execPath, [uscript, "--project", PROJECT, "--commit"], {env}).toString();
+  ok(/Committed: \d+ passcode hash/.test(urun) && (await db.doc("user_secrets/6666").get()).exists, "user migration commit hashes passcode-keyed docs");
+  ul = await userLogin("legacy6", "6666");
+  ok(ul.claims.passcode === "6666", "migrated legacy user signs in with username + passcode");
+  c = client(); await signInAnonymously(c.auth);
+  await expectErr(c.call("login", {kind: "user", identifier: "twin", secret: "7777"}), "permission-denied", "duplicate username is refused (never guessed)");
 
   // ---- Shopify data untouched ----
   ok(JSON.stringify((await db.doc("orders/6784571605300").get()).data()) === ordersBefore && (await db.collection("orders").get()).size === 1, "orders collection untouched");

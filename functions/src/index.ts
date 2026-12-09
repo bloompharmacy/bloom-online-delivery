@@ -2,9 +2,11 @@
  * Bloom Online Delivery — Cloud Functions entry (Firebase project
  * `bloom-online-delivery`).
  *
+ * Step 6a (2026-12-09) adds saveUser + setOwnPasscode (Username + Passcode).
+ *
  * Ported 2026-12-08 from the branches system (`bloom-delivery-f9540`,
- * functions/src) as Step 2 of the branches-parity plan. Only the five auth
- * callables are exported. The branches' dailyStats triggers
+ * functions/src) as Step 2 of the branches-parity plan. The auth callables
+ * are exported. The branches' dailyStats triggers
  * (onHandoverWrite / onConfirmWrite / nightlyReconcile / backfillStats) are
  * deliberately NOT ported: in this project the admin client is the sole
  * dailyStats writer, exactly like production branches.
@@ -23,5 +25,7 @@ export {createAgent} from "./createAgent";
 export {provisionUserAuth} from "./provisionUserAuth";
 export {setUserStatus} from "./setUserStatus";
 export {selfEnrollEmail} from "./selfEnrollEmail";
+export {saveUser} from "./saveUser";
+export {setOwnPasscode} from "./setOwnPasscode";
 
 if (!admin.apps.length) admin.initializeApp();

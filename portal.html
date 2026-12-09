@@ -114,19 +114,26 @@
            onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('div'),{className:'brand-mark',textContent:'B'}))">
       <div class="brand-name">Bloom Online <span>Manager</span></div>
     </div>
-    <div class="login-sub">Sign in with your Bloom email and password to manage the online store</div>
+    <div class="login-sub">Sign in with your username and passcode to manage the online store</div>
     <form id="loginForm" autocomplete="on">
       <div class="field">
-        <label for="email">Email</label>
-        <input type="email" id="email" placeholder="name@bloom.com.eg" autocomplete="username" required>
+        <label for="username">Username</label>
+        <input type="text" id="username" placeholder="your.username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
       </div>
       <div class="field">
-        <label for="password">Password</label>
-        <input type="password" id="password" placeholder="••••••••" autocomplete="current-password" required>
+        <label for="passcode">Passcode</label>
+        <input type="password" id="passcode" placeholder="••••" inputmode="numeric" maxlength="10" autocomplete="current-password" required>
       </div>
       <button type="submit" class="btn btn-primary" id="signInBtn">Sign In</button>
     </form>
-    <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
+    <button type="button" class="link-btn" id="forgotBtn">Forgot passcode?</button>
+    <form id="forgotForm" class="hidden" autocomplete="on">
+      <div class="field">
+        <label for="resetEmail">Email on your Bloom account</label>
+        <input type="email" id="resetEmail" placeholder="name@bloom.com.eg" autocomplete="email" required>
+      </div>
+      <button type="submit" class="btn btn-primary" id="sendResetBtn">Email me a reset link</button>
+    </form>
     <div class="msg" id="loginMsg"></div>
   </div>
 </div>
@@ -161,8 +168,9 @@
 
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendPasswordResetEmail }
+import { getAuth, signInAnonymously, signInWithCustomToken, signOut, onAuthStateChanged, sendPasswordResetEmail }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
 
 // Same Firebase project as the online admin.html / handover.html / delivery.html
 // (bloom-online-delivery). No secondary 'delivery-sso' app: the online store has
@@ -177,6 +185,7 @@ const app = initializeApp({
   measurementId: "G-VPT8W9WNHF"
 });
 const auth = getAuth(app);
+const functions = getFunctions(app, 'europe-west1');
 
 // Scoped storage clearing. The branches system shares this origin
 // (bloompharmacy.github.io) and keeps its own sessions (bloom_ms, bloom_hs,
@@ -285,12 +294,21 @@ function showLoginMsg(text, kind){
   el.className = 'msg ' + (kind || '');
 }
 
+function resetSignInBtn() {
+  const btn = $('signInBtn');
+  btn.disabled = false; btn.textContent = 'Sign In';
+}
+
+// Step 6a: one login everywhere — Username + Passcode. login() checks them
+// server-side (hashed passcode, lockout after 5 misses) and returns a sign-in
+// token for the user's own Firebase Auth identity; the online apps pick that
+// session up automatically (claims hand-off).
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const email = ($('email').value || '').trim();
-  const pw    = ($('password').value || '').trim();
+  const username = ($('username').value || '').trim();
+  const passcode = ($('passcode').value || '').trim();
   showLoginMsg('', '');
-  if (!email || !pw) { showLoginMsg('Enter your email and password.', 'err'); return; }
+  if (!username || !passcode) { showLoginMsg('Enter your username and passcode.', 'err'); return; }
   const btn = $('signInBtn');
   btn.disabled = true; btn.textContent = 'Signing in…';
   try {
@@ -300,32 +318,45 @@ $('loginForm').addEventListener('submit', async (e) => {
     // prior user's cached screen. Branches keys on this origin are left alone.
     // Firebase Auth state lives in IndexedDB, so this does not disturb the sign-in.
     clearOnlineSessions();
-    await signInWithEmailAndPassword(auth, email, pw);
+    if (!auth.currentUser) await signInAnonymously(auth); // login() needs a caller
+    const res = await httpsCallable(functions, 'login')({ kind: 'user', identifier: username, secret: passcode });
+    await signInWithCustomToken(auth, res.data.token);
+    $('passcode').value = '';
+    resetSignInBtn();
     // onAuthStateChanged (on [DEFAULT]) renders the cards from here.
   } catch (err) {
     const code = (err && err.code) || '';
-    const msg = (code === 'auth/invalid-credential' || code === 'auth/wrong-password' ||
-                 code === 'auth/user-not-found' || code === 'auth/invalid-email')
-      ? 'Incorrect email or password.'
-      : (code === 'auth/too-many-requests')
-        ? 'Too many attempts. Try again later or reset your password.'
-        : 'Sign-in failed. Please try again.';
+    const msg = (code === 'functions/resource-exhausted')
+      ? 'Too many attempts. Wait a few minutes or reset your passcode.'
+      : (code === 'functions/permission-denied')
+        ? 'Incorrect username or passcode.'
+        : (code === 'auth/user-disabled')
+          ? 'This account is inactive. Contact your admin.'
+          : 'Sign-in failed. Please try again.';
     showLoginMsg(msg, 'err');
-    btn.disabled = false; btn.textContent = 'Sign In';
+    $('passcode').value = '';
+    resetSignInBtn();
   }
 });
 
-$('forgotBtn').addEventListener('click', async () => {
-  const email = ($('email').value || '').trim();
+$('forgotBtn').addEventListener('click', () => {
+  $('forgotForm').classList.toggle('hidden');
   showLoginMsg('', '');
-  if (!email) { showLoginMsg('Enter your email above first, then tap “Forgot password?”.', 'err'); return; }
+  if (!$('forgotForm').classList.contains('hidden')) $('resetEmail').focus();
+});
+
+// The emailed link opens reset-passcode.html (custom action URL configured in
+// the Firebase Console), where the user chooses a new passcode.
+$('forgotForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = ($('resetEmail').value || '').trim();
+  showLoginMsg('', '');
+  if (!email) { showLoginMsg('Enter the email on your Bloom account.', 'err'); return; }
   try {
-    await sendPasswordResetEmail(auth, email);
-    showLoginMsg('If that email has an account, a reset link is on its way.', 'ok');
-  } catch (e) {
-    // Never reveal whether an email is registered.
-    showLoginMsg('If that email has an account, a reset link is on its way.', 'ok');
-  }
+    await sendPasswordResetEmail(auth, email, { url: new URL('portal.html', location.href).href });
+  } catch (_) { /* never reveal whether an email is registered */ }
+  showLoginMsg('If that email has a Bloom account, a reset link is on its way.', 'ok');
+  $('forgotForm').classList.add('hidden');
 });
 
 $('signOutBtn').addEventListener('click', async () => {
@@ -334,12 +365,13 @@ $('signOutBtn').addEventListener('click', async () => {
   // online apps in this browser) starts clean. Only bloom_os_* keys are removed;
   // the branches system's sessions on this origin are not touched.
   clearOnlineSessions();
-  $('email').value = ''; $('password').value = '';
+  $('username').value = ''; $('passcode').value = '';
+  resetSignInBtn();
   showLoginMsg('', '');
   show('loginView');
 });
 
-console.log('[Bloom Online Manager] Build: 2026-12-09 — v1 (online portal)');
+console.log('[Bloom Online Manager] Build: 2026-12-09 — v2 (username + passcode)');
 </script>
 </body>
 </html>
