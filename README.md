@@ -1,1 +1,45 @@
-# bloom-online-delivery
+# Bloom Online Store — Delivery
+
+The Bloom Online Store's delivery system: Shopify orders are handed over to drivers, delivered, and reconciled.
+Static pages served by GitHub Pages at `https://bloompharmacy.github.io/bloom-online-delivery/`, backed by the
+Firebase project **`bloom-online-delivery`** (separate from the branches system).
+
+| Page | Who | What |
+|---|---|---|
+| `portal.html` — **Bloom Online Manager** | staff, managers | One sign-in (username + passcode). Managers see all 3 apps; staff see Handover + Delivery. Installable (PWA, `manifest.json`). |
+| `handover.html` — Online Handover | staff, managers | Scan Shopify barcodes, assign a route (`MAIN_ROUTES`) and driver, history with delivery details + WhatsApp. |
+| `delivery.html` — Online Delivery | drivers | Passcode login, Shopify-hydrated assigned orders, confirm / return, cash settlement, transfers. |
+| `admin.html` — Online Delivery Manager | managers | Dashboard, Orders (+ return approval), Analytics, Reports, Users, Drivers, Zones, Payout Matrix. Tabs are linkable (`#/orders`, …). |
+| `reset-passcode.html` | anyone with a reset email | "Forgot passcode?" lands here (Firebase email sign-in link) to set a new passcode. |
+
+## Sign-in
+- **Staff / managers:** username + passcode everywhere. Passcodes are hashed server-side (`user_secrets`);
+  the `login` callable returns a custom token. Email is used only for the reset link.
+- **Drivers:** passcode → `login` callable (`agent_secrets`). The driver session runs in its own Firebase app
+  (`online-driver`) so it never replaces a manager's session on the same device.
+- Sessions live under `bloom_os_*` localStorage keys (the branches system shares this origin).
+
+## Backend
+- **Cloud Functions** (`functions/`, europe-west1, Node 24): `login`, `saveUser`, `setOwnPasscode`,
+  `createAgent`, `setUserStatus`, `provisionUserAuth`, `selfEnrollEmail`.
+  Deploy one at a time, e.g. `firebase deploy --only functions:login --project bloom-online-delivery`.
+- **Firestore rules:** `firestore.rules`, published manually in the Firebase Console
+  (rollback: `firestore.rules.rollback`). `firebase.json` deliberately does not deploy rules.
+- **Shopify sync:** an external Vercel webhook writes `orders` with the Admin SDK. See
+  [`SHOPIFY_CONTRACT.md`](SHOPIFY_CONTRACT.md) for everything that must keep working.
+
+## Tests
+```
+node tools/check-syntax.mjs
+node tools/tests/storage-isolation.test.js
+npm i --prefix /tmp/websdk firebase@10.12.0          # once
+cd functions && npm ci && npm run build && cd ..
+firebase emulators:exec --project demo-bloom-online --only auth,firestore,functions "node functions/test/emulator.test.js"
+firebase emulators:exec --project demo-bloom-online --only auth,firestore,functions "node functions/test/e2e-apps.emulator.test.js"
+firebase emulators:exec --project demo-bloom-online --only auth,firestore "node functions/test/rules.emulator.test.js"
+```
+
+## Still to do
+- Cleanup (after everyone has signed in once): set `LEGACY_MIRROR = false` (`createAgent.ts`) and
+  `LEGACY_PASSCODE_ONLY = false` (`login.ts`), redeploy, then strip plain `passcode` / `password`
+  fields from `/agents` and `/users` (dry run first).
