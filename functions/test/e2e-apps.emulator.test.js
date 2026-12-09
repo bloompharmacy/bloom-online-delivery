@@ -692,8 +692,8 @@ async function loadRules() {
     await page.click('.order-assign-card[data-key^="260150001"]');   // re-number as 2
     await page.click("#btn-route-save");
     ok(JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150001", "260150002"]), "route: saved order = tapped first, rest after");
-    const key = await page.evaluate(() => Object.keys(localStorage).find((k) => k.startsWith("bloom_os_pref_route_DRV3_")));
-    ok(!!key, "route: saved on the device under bloom_os_pref_route_<driver>_<day>");
+    const rkeys = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("bloom_os_pref_route_DRV3")));
+    ok(JSON.stringify(rkeys) === JSON.stringify(["bloom_os_pref_route_DRV3"]), "route: saved on the device under one key per driver (bloom_os_pref_route_<driver>), not per day");
     // ▲▼ nudge: move the 3rd up
     await page.click("#btn-route-mode");
     await page.click('.order-assign-card[data-key^="260150002"] [data-act="up"]');
@@ -731,6 +731,60 @@ async function loadRules() {
     await page.click("#btn-back-to-list");
     await page.click('.order-assign-card[data-key^="260150003"] [data-act="open"]');
     ok(await waitFor(async () => !(await visible(page, "#wa-templates"))), "wa: no templates for an order without a phone");
+
+    // ---- PR 26: stop numbers + day summary survive deliveries and reloads ----
+    const stops = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll("#assigned-orders-list .order-assign-card")]
+      .map((c) => [c.dataset.key.split("_")[0], (c.querySelector(".route-badge") || {}).textContent || ""])));
+    const summary = () => page.evaluate(() => ["ds-total", "ds-delivered", "ds-left"].map((id) => document.getElementById(id).textContent).join("/")
+      + (document.getElementById("day-summary").style.display === "none" ? " hidden" : ""));
+    const localDay = (() => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); })();
+    await page.reload();
+    ok(await waitFor(async () => (await cardIds()).length === 4), "route+: 4 orders on the list");
+    let st = await stops();
+    ok(st["260150003"] === "1" && st["260150002"] === "2" && st["260150001"] === "3" && st["260150004"] === "", "route+: saved stops 1,2,3; unsaved new order has no number");
+    ok(await waitFor(async () => (await summary()) === "4/0/4"), "summary: total 4 / delivered 0 / remaining 4 — got " + await summary());
+    ok(await page.evaluate(() => document.getElementById("day-summary").innerText.includes("إجمالي الأوردرات") && document.getElementById("day-summary").innerText.includes("تم تسليم")), "summary: Arabic labels shown");
+    const savedBefore = await page.evaluate(() => localStorage.getItem("bloom_os_pref_route_DRV3"));
+    // Driver delivers stop 2 (the app's own batch: confirm + handover status).
+    await db.doc(`delivery_confirm/260150002_${today}`).set({order_id: "260150002", agent_id: "DRV3", store_id: "Online", status: "Delivered", confirm_day: localDay, confirm_ts: T});
+    await db.doc(`handover_log/260150002_${today}`).update({status: "Delivered"});
+    // ...and a failed attempt on another stop today counts as done, not delivered
+    await db.doc(`orders/9260150005`).set({shopifyOrderName: "#B260150005", total_price: "5", customer: {first_name: "Eman", last_name: "E"}, line_items: []});
+    await db.doc(`handover_log/260150005_${today}`).set({order_id: "260150005", store_id: "Online", agent_id: "DRV3", zone_name: "Line 1", status: "Failed", handover_ts: T});
+    await db.doc(`delivery_confirm/260150005_${today}`).set({order_id: "260150005", agent_id: "DRV3", store_id: "Online", status: "Failed", confirm_day: localDay, confirm_ts: T});
+    // Another driver's delivery and an older day's delivery don't count
+    await db.doc(`delivery_confirm/260150099_${today}`).set({order_id: "260150099", agent_id: "DRV2", store_id: "Online", status: "Delivered", confirm_day: localDay, confirm_ts: T});
+    await db.doc(`delivery_confirm/260150098_2026-01-01`).set({order_id: "260150098", agent_id: "DRV3", store_id: "Online", status: "Delivered", confirm_day: "2026-01-01", confirm_ts: T});
+    await page.click("#btn-refresh-orders");
+    ok(await waitFor(async () => JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150001", "260150004"])), "route+: delivered order leaves; the rest keep their order");
+    st = await stops();
+    ok(st["260150003"] === "1" && st["260150001"] === "3" && st["260150004"] === "", "route+: stop numbers kept after a delivery (1 and 3, no renumbering)");
+    ok(await waitFor(async () => (await summary()) === "5/1/3"), "summary: after deliveries total 5 / delivered 1 / remaining 3 — got " + await summary());
+    ok(await page.evaluate(() => localStorage.getItem("bloom_os_pref_route_DRV3")) === savedBefore, "route+: saved route untouched by deliveries");
+    await page.reload();
+    ok(await waitFor(async () => JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150001", "260150004"])), "route+: same order after reload");
+    st = await stops();
+    ok(st["260150003"] === "1" && st["260150001"] === "3", "route+: same stop numbers after reload");
+    ok(await waitFor(async () => (await summary()) === "5/1/3"), "summary: same counts after reload");
+    // Explicit re-save renumbers 1..n
+    await page.click("#btn-route-mode");
+    await page.click('.order-assign-card[data-key^="260150004"] [data-act="up"]');
+    await page.click("#btn-route-save");
+    st = await stops();
+    ok(JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150004", "260150001"]) && st["260150003"] === "1" && st["260150004"] === "2" && st["260150001"] === "3", "route+: Save in Reorder Mode is the only thing that renumbers");
+    // Migration: a route saved by the old per-day version is picked up once
+    await page.evaluate((today) => {
+      localStorage.removeItem("bloom_os_pref_route_DRV3");
+      localStorage.setItem("bloom_os_pref_route_DRV3_2026-12-08", JSON.stringify(["260150004_" + today, "260150001_" + today]));
+    }, today);
+    await page.reload();
+    ok(await waitFor(async () => JSON.stringify(await cardIds()) === JSON.stringify(["260150004", "260150001", "260150003"])), "route+: old per-day route migrated");
+    ok(await page.evaluate(() => !!localStorage.getItem("bloom_os_pref_route_DRV3")), "route+: migrated into the per-driver key");
+    // Leave the shared DRV3 data as the later suites expect it
+    for (const k of [`260150002_${today}`, `260150005_${today}`, `260150099_${today}`, "260150098_2026-01-01"]) await db.doc(`delivery_confirm/${k}`).delete();
+    await db.doc(`handover_log/260150005_${today}`).delete();
+    await db.doc(`orders/9260150005`).delete();
+    await db.doc(`handover_log/260150002_${today}`).update({status: "Handed Over"});
     ok(errors.length === 0, "route/wa: no page errors " + errors.join(" | "));
     await ctx.close();
   }

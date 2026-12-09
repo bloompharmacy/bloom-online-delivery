@@ -113,8 +113,16 @@ async function waitWarm() {
      (await db.doc("orders/7000000000010").get()).data().shippingMethod === "super-saver", "update with a new shipping line changes it (code fallback)");
   ok(await post("orders/create", order(7000000000011, "#B260163511")) === 200 &&
      (await db.doc("orders/7000000000011").get()).data().shippingMethod === null, "no shipping_lines → shippingMethod null");
-  ok(await post("orders/updated", order(7000000000003, "#B260163493")) === 200, "update for a missed order → 200");
+  const sMiss = (await db.doc(`dailyStats/${today()}`).get()).data();
+  ok(await post("orders/updated", order(7000000000003, "#B260163493", {shipping_lines: [{title: "Bloom Express"}]})) === 200, "update for a missed order → 200");
   ok((await db.doc("orders/7000000000003").get()).exists, "missed order is created from the update webhook (recovery path)");
+  ok((await db.doc("orders/7000000000003").get()).data().shippingMethod === "Bloom Express", "update-before-create saves shippingMethod");
+  let sM2 = (await db.doc(`dailyStats/${today()}`).get()).data();
+  ok(sM2.totalOrders === sMiss.totalOrders + 1 && sM2.pending === sMiss.pending + 1, "update-before-create counts the order in dailyStats (+1 total, +1 pending)");
+  ok(await post("orders/create", order(7000000000003, "#B260163493", {shipping_lines: [{title: "Bloom Express"}]})) === 200, "the late orders/create → 200");
+  ok(await post("orders/updated", order(7000000000003, "#B260163493", {shipping_lines: [{title: "Bloom Express"}]})) === 200, "a further update → 200");
+  sM2 = (await db.doc(`dailyStats/${today()}`).get()).data();
+  ok(sM2.totalOrders === sMiss.totalOrders + 1 && sM2.pending === sMiss.pending + 1, "late create + further update do not count it again");
 
   // ---- cancel ----
   s = (await db.doc(`dailyStats/${today()}`).get()).data();
