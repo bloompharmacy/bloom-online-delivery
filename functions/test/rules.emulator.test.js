@@ -81,6 +81,8 @@ async function client(uid, claims) {
     await denied(getDoc(doc(c.db, "agent_secrets/DRV1")), `${who} reads agent_secrets`);
     await denied(getDoc(doc(c.db, "user_secrets/2222")), `${who} reads user_secrets`);
     await denied(getDoc(doc(c.db, "login_attempts/user:os.mgr")), `${who} reads login_attempts`);
+    await denied(getDoc(doc(c.db, "address_translations/x")), `${who} reads address_translations`);
+    await denied(setDoc(doc(c.db, "translate_quota/x"), {count: 0}), `${who} writes translate_quota`);
   }
   await denied(setDoc(doc(sa.db, "agent_secrets/X"), {password: "1"}), "super_admin writes agent_secrets");
   await denied(setDoc(doc(sa.db, "user_secrets/X"), {hash: "1"}), "super_admin writes user_secrets");

@@ -27,5 +27,6 @@ export {setUserStatus} from "./setUserStatus";
 export {selfEnrollEmail} from "./selfEnrollEmail";
 export {saveUser} from "./saveUser";
 export {setOwnPasscode} from "./setOwnPasscode";
+export {translateAddress} from "./translateAddress";
 
 if (!admin.apps.length) admin.initializeApp();

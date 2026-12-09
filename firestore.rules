@@ -28,6 +28,8 @@ service cloud.firestore {
     match /agent_secrets/{id}   { allow read, write: if false; }
     match /user_secrets/{id}    { allow read, write: if false; }
     match /login_attempts/{id}  { allow read, write: if false; }
+    match /address_translations/{id} { allow read, write: if false; }  // translateAddress cache
+    match /translate_quota/{id}      { allow read, write: if false; }
 
     // ── Shopify orders: written by the external Shopify sync (Vercel),
     //    which uses the Admin SDK (FIREBASE_PRIVATE_KEY / CLIENT_EMAIL —
