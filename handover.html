@@ -216,6 +216,9 @@
     .stl-row .meta { font-size:12px; color:var(--muted); width:100%; }
     .stl-row.deferred { background:#faf5ff; border-color:#ddd6fe; }
     .stl-row.pending { opacity:.75; }
+    .stl-pm { padding:4px 6px; border:1px solid var(--border); border-radius:8px; font-size:12px; background:var(--surface); color:var(--text); max-width:170px; }
+    .stl-change { font-size:11px; font-weight:700; color:#b45309; background:#fef3c7; border-radius:10px; padding:2px 8px; }
+    .stl-change:empty { display:none; }
     .btn-defer { padding:5px 10px; border:1px solid var(--warning); color:var(--warning); background:transparent; border-radius:var(--radius-full); font-size:12px; font-weight:600; cursor:pointer; }
     .stl-defer-form { display:none; gap:6px; margin-top:8px; width:100%; }
     .stl-defer-form.open { display:flex; }
@@ -394,7 +397,7 @@
 
 <script type="module">
 // Build verification — confirms which deploy is live in browser console
-console.log('[Bloom Handover] Build: 2026-12-09 — v3.2 (settlement + deferral, continuous scanning, earlier-day reassignment)');
+console.log('[Bloom Handover] Build: 2026-12-09 — v3.3 (settlement payment-method override, settlement + deferral, continuous scanning)');
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, runTransaction, setDoc, updateDoc, writeBatch, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getAuth, signInAnonymously, signOut, onAuthStateChanged,
@@ -1622,7 +1625,17 @@ const STL_METHODS = {
   'Bank Points':  'Bank points · نقط بنك',
 };
 const STL_CASH = new Set(['Cash', 'Partial Cash']);
-let _stl = { agent: '', rows: [], sel: new Set() };
+// Short Arabic names for the "changed from → to" audit badge.
+const STL_AR = { 'Cash': 'كاش', 'Partial Cash': 'جزء نقدي', 'Visa': 'فيزا', 'Online': 'أونلاين',
+  'InstaPay': 'انستا باي', 'E-wallet': 'محفظة', 'Bank Points': 'نقاط بنك' };
+// _stl.pm: order key → payment method the driver actually used to pay the desk
+// (only set when the desk changes it). r.method stays what the driver recorded.
+let _stl = { agent: '', rows: [], sel: new Set(), pm: {} };
+function stlSettledMethod(r) { return _stl.pm[r.key] || r.method; }
+function stlChangeText(r) {
+  const to = stlSettledMethod(r);
+  return to === r.method ? '' : 'تغيير وسيلة الدفع: ' + (STL_AR[r.method] || r.method) + ' ← ' + (STL_AR[to] || to);
+}
 
 function daysSince(ts) {
   const d = ts && ts.toDate ? ts.toDate() : (ts instanceof Date ? ts : null);
@@ -1638,7 +1651,7 @@ function stlMoney(n) { return (Number(n) || 0).toLocaleString('en-US', { minimum
 async function loadSettlement() {
   const agent = document.getElementById('stl-agent').value;
   const body  = document.getElementById('stl-body');
-  _stl = { agent, rows: [], sel: new Set() };
+  _stl = { agent, rows: [], sel: new Set(), pm: {} };
   if (!agent) { body.innerHTML = '<div class="empty-state">Select a driver to see delivered orders that are not settled yet.</div>'; return; }
   const from = document.getElementById('stl-from').value;
   const to   = document.getElementById('stl-to').value;
@@ -1672,9 +1685,10 @@ function stlTotals() {
   const by = {}; let count = 0, total = 0, cash = 0;
   _stl.rows.forEach(r => {
     if (!_stl.sel.has(r.key)) return;
+    const method = stlSettledMethod(r);
     count++; total += r.amount;
-    if (STL_CASH.has(r.method)) cash += r.amount;
-    const m = by[r.method] || (by[r.method] = { count: 0, amount: 0 });
+    if (STL_CASH.has(method)) cash += r.amount;
+    const m = by[method] || (by[method] = { count: 0, amount: 0 });
     m.count++; m.amount += r.amount;
   });
   return { by, count, total, cash };
@@ -1698,8 +1712,13 @@ function stlRowHtml(r) {
     '<div class="stl-row-main">' + cb +
       '<span class="oid">#' + escapeHtml(r.order_id) + '</span>' + badge +
       (r.c.cash_settled === true ? '<span class="settlement-badge badge-pending" title="The driver ticked this in the driver app">السائق علّمه مُسدد</span>' : '') +
+      '<span class="stl-change" data-change="' + escapeHtml(r.key) + '">' + escapeHtml(stlChangeText(r)) + '</span>' +
       '<span class="amt">' + stlMoney(r.amount) + '</span>' +
-      '<div class="meta">' + escapeHtml(label) + (r.day ? ' · delivered ' + escapeHtml(r.day) : '') +
+      (r.section === 'pending' ? '' : '<select class="stl-pm" data-key="' + escapeHtml(r.key) + '" title="How the driver pays the desk · وسيلة الدفع عند التسوية">' +
+        Object.keys(STL_METHODS).concat(STL_METHODS[r.method] ? [] : [r.method]).map(m =>
+          '<option value="' + escapeHtml(m) + '"' + (m === stlSettledMethod(r) ? ' selected' : '') + '>' + escapeHtml(STL_METHODS[m] || m) + '</option>').join('') +
+        '</select>') +
+      '<div class="meta">Driver recorded: ' + escapeHtml(label) + (r.day ? ' · delivered ' + escapeHtml(r.day) : '') +
         (r.c.deferral_note ? ' · ' + escapeHtml(r.c.deferral_note) : '') + '</div>' +
       action +
       (action ? '<div class="stl-defer-form" data-form="' + escapeHtml(r.key) + '">' +
@@ -1743,6 +1762,16 @@ function renderSettlementSummary() {
 }
 
 function onSettlementChange(e) {
+  const pm = e.target.closest('.stl-pm');
+  if (pm) {
+    const r = _stl.rows.find(x => x.key === pm.dataset.key);
+    if (!r) return;
+    if (pm.value === r.method) delete _stl.pm[r.key]; else _stl.pm[r.key] = pm.value;
+    const badge = document.querySelector('.stl-change[data-change="' + CSS.escape(r.key) + '"]');
+    if (badge) badge.textContent = stlChangeText(r);
+    renderSettlementSummary();
+    return;
+  }
   const cb = e.target.closest('.stl-cb');
   if (!cb) return;
   if (cb.checked) _stl.sel.add(cb.dataset.key); else _stl.sel.delete(cb.dataset.key);
@@ -1785,7 +1814,8 @@ async function settleSelected(btn) {
   if (!picked.length) return;
   const t = stlTotals();
   const ok = await bloomConfirm({ title: 'Confirm settlement · تأكيد التحصيل',
-    html: '<b>' + picked.length + '</b> orders · <b>' + stlMoney(t.total) + '</b><br>Cash due: <b>' + stlMoney(t.cash) + '</b>',
+    html: '<b>' + picked.length + '</b> orders · <b>' + stlMoney(t.total) + '</b><br>Cash due: <b>' + stlMoney(t.cash) + '</b>' +
+      (picked.some(r => stlSettledMethod(r) !== r.method) ? '<br>Payment method changed on <b>' + picked.filter(r => stlSettledMethod(r) !== r.method).length + '</b> order(s)' : ''),
     confirmText: 'تم التحصيل', icon: 'question' });
   if (!ok) return;
   btn.disabled = true;
@@ -1803,10 +1833,22 @@ async function settleSelected(btn) {
         order_keys: picked.map(r => r.key), count: picked.length,
         total: Math.round(t.total * 100) / 100, cash_due: Math.round(t.cash * 100) / 100,
         by_method: by, deferred_included: picked.filter(r => r.section === 'deferred').map(r => r.key),
+        agent_name: ((config.agents || []).find(a => a.id === _stl.agent) || {}).name || _stl.agent,
+        method_changes: picked.filter(r => stlSettledMethod(r) !== r.method).length,
+        orders: picked.map(r => ({
+          key: r.key, order_id: r.order_id, amount: r.amount,
+          originalPaymentMethod: r.method, settledPaymentMethod: stlSettledMethod(r),
+          paymentMethodChanged: stlSettledMethod(r) !== r.method,
+          wasDeferred: r.section === 'deferred',
+          deferral_note: r.section === 'deferred' ? (r.c.deferral_note || '') : '',
+          deferral_decided_by: r.section === 'deferred' ? (r.c.deferral_decided_by || '') : '',
+        })),
       });
       chunks[ci].forEach(r => batch.update(doc(db, 'delivery_confirm', r.key), {
         settlement_status: 'settled', cash_settled: true,
         settled_at: serverTimestamp(), settled_by: session.username, settlement_id: stlRef.id,
+        originalPaymentMethod: r.method, settledPaymentMethod: stlSettledMethod(r),
+        paymentMethodChanged: stlSettledMethod(r) !== r.method,
         last_updated: serverTimestamp(),
       }));
       await batch.commit();

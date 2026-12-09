@@ -952,7 +952,17 @@ async function loadRules() {
       await D.ctx.close();
     }
 
-    // 5. Settle today's due orders
+    // 5. Desk changes one order's payment method (driver recorded Cash, paid the desk by card), then settles
+    await H.page.selectOption(`.stl-pm[data-key="${K("260150001")}"]`, "Visa");
+    st = await stlState(H.page);
+    ok(st.total === "270.00 EGP" && st.cash === "90.00 EGP" && /1 100\.00 EGP$/.test(st.by["Visa"] || "") && /1 30\.00 EGP$/.test(st.by["Cash"] || ""),
+      "override: breakdown + cash due recalculate live " + JSON.stringify([st.cash, st.by]));
+    ok(await H.page.evaluate((k) => document.querySelector(`.stl-change[data-change="${k}"]`).textContent, K("260150001")) === "تغيير وسيلة الدفع: كاش ← فيزا",
+      "override: row shows 'تغيير وسيلة الدفع: كاش ← فيزا'");
+    await H.page.selectOption(`.stl-pm[data-key="${K("260150003")}"]`, "Cash");
+    await H.page.selectOption(`.stl-pm[data-key="${K("260150003")}"]`, "InstaPay");
+    ok(await H.page.evaluate((k) => document.querySelector(`.stl-change[data-change="${k}"]`).textContent, K("260150003")) === "" && (await stlState(H.page)).cash === "90.00 EGP",
+      "override: changing back to the recorded method clears the change");
     await H.page.click("#btn-stl-settle");
     const dueKeys = ["260150001", "260150003", "260150004", "260150007"].map(K);
     ok(await waitFor(async () => (await Promise.all(dueKeys.map((k) => db.doc(`delivery_confirm/${k}`).get()))).every((d) => d.data().settlement_status === "settled")),
@@ -960,7 +970,14 @@ async function loadRules() {
     const c1 = (await db.doc(`delivery_confirm/${K("260150001")}`).get()).data();
     ok(c1.cash_settled === true && c1.settled_by === "staff1" && !!c1.settled_at && !!c1.settlement_id && c1.status === "Delivered", "settle: confirm carries settled_by/at + settlement_id, status unchanged");
     const s1 = (await db.doc(`settlements/${c1.settlement_id}`).get()).data() || {};
-    ok(s1.agent_id === "DRV3" && s1.count === 4 && s1.total === 270 && s1.cash_due === 190 && s1.by_method.Cash.count === 2 && s1.settled_by === "staff1" && s1.order_keys.length === 4 && s1.deferred_included.length === 0,
+    ok(c1.originalPaymentMethod === "Cash" && c1.settledPaymentMethod === "Visa" && c1.paymentMethodChanged === true && c1.payment_method === "Cash",
+      "override: confirm keeps driver's payment_method + records original → settled");
+    const c3 = (await db.doc(`delivery_confirm/${K("260150003")}`).get()).data();
+    ok(c3.originalPaymentMethod === "InstaPay" && c3.settledPaymentMethod === "InstaPay" && c3.paymentMethodChanged === false, "override: unchanged orders record the same method, changed=false");
+    const o1 = (s1.orders || []).find((o) => o.key === K("260150001")) || {};
+    ok(o1.originalPaymentMethod === "Cash" && o1.settledPaymentMethod === "Visa" && o1.paymentMethodChanged === true && o1.amount === 100 && s1.method_changes === 1 && s1.agent_name === "Driver Three",
+      "override: settlements doc lists each order with original → settled method");
+    ok(s1.agent_id === "DRV3" && s1.count === 4 && s1.total === 270 && s1.cash_due === 90 && s1.by_method.Cash.count === 1 && s1.by_method.Visa.amount === 100 && s1.settled_by === "staff1" && s1.order_keys.length === 4 && s1.deferred_included.length === 0,
       "settle: settlements doc records the handover of money " + JSON.stringify({c: s1.count, t: s1.total, cash: s1.cash_due}));
     ok(((await db.doc(`delivery_confirm/${K("260150002")}`).get()).data() || {}).settlement_status === "deferred", "settle: deferred order left out of today's settlement");
     await waitFor(() => H.page.evaluate(() => document.querySelectorAll("#stl-body .stl-row").length === 1));
@@ -976,13 +993,66 @@ async function loadRules() {
     ok(await waitFor(async () => ((await db.doc(`delivery_confirm/${K("260150002")}`).get()).data() || {}).settlement_status === "settled"), "settle: deferred order settled");
     const c2 = (await db.doc(`delivery_confirm/${K("260150002")}`).get()).data();
     const s2 = (await db.doc(`settlements/${c2.settlement_id}`).get()).data() || {};
-    ok(s2.total === 250 && s2.deferred_included.length === 1 && s2.deferred_included[0] === K("260150002"), "settle: settlement doc marks the deferred order it included");
+    ok(s2.total === 250 && s2.deferred_included.length === 1 && s2.deferred_included[0] === K("260150002") && s2.orders[0].wasDeferred === true, "settle: settlement doc marks the deferred order it included");
     ok(c2.status === "Delivered" && (await db.doc(`handover_log/${K("260150002")}`).get()).data().status === "Delivered", "settle: delivery status stays Delivered throughout");
     const pay = (await db.doc("agent_payout/stl-p1").get()).data();
     ok(pay.shipping_fee === 35 && Object.keys(pay).length === 3, "settle: agent_payout (trip/shipping fee) untouched");
     ok(await waitFor(() => H.page.evaluate(() => /No unsettled/.test(document.getElementById("stl-body").innerText))), "settle: driver fully settled → empty state");
     ok(H.errors.length === 0, "settle: handover no page errors " + H.errors.join(" | "));
     await H.ctx.close();
+
+    // 8. Admin report: تسويات الحساب
+    {
+      await db.doc(`delivery_confirm/${K("260150008")}`).set({order_id: "260150008", agent_id: "DRV3", store_id: "Online", status: "Delivered", payment_method: "Cash",
+        amount_collected: 75, confirm_ts: T, deferral_status: "Approved", settlement_status: "deferred", deferral_note: "customer abroad",
+        deferral_decided_by: "os.mgr", deferred_since: admin.firestore.Timestamp.fromMillis(Date.now() - 3 * 86400000 - 60000)});
+      // A PR 20-era settlement (order_keys only, no orders[]) still reports per order.
+      await db.doc("settlements/legacy-pr20").set({agent_id: "DRV3", store_id: "Online", settled_by: "staff1", settled_at: T,
+        order_keys: [K("260150006")], count: 1, total: 40, cash_due: 40, by_method: {Cash: {count: 1, amount: 40}}, deferred_included: []});
+      const R = await newPage(browser);
+      await R.page.goto(ORIGIN + "admin.html");
+      await ready(R.page, "admin.html");
+      await R.page.fill("#login-username", "os.mgr"); await R.page.fill("#login-passcode", "2222");
+      await R.page.click("#btn-login");
+      await waitFor(() => R.page.evaluate(() => document.getElementById("view-app").classList.contains("active")));
+      await R.page.evaluate(() => { location.hash = "#/settlements"; });
+      ok(await waitFor(() => R.page.evaluate(() => document.querySelectorAll("#sr-settlements-body tr.sr-row").length >= 3)), "report: settlements tab lists completed settlements");
+      await R.page.selectOption("#sr-agent", "DRV3");
+      const kp = () => R.page.evaluate(() => ({total: document.getElementById("sr-kpi-total").textContent, count: document.getElementById("sr-kpi-count").textContent,
+        changed: document.getElementById("sr-kpi-changed").textContent, def: document.getElementById("sr-kpi-deferred").textContent, defAmt: document.getElementById("sr-kpi-deferred-amt").textContent,
+        rows: document.querySelectorAll("#sr-settlements-body tr.sr-row").length, drows: document.querySelectorAll("#sr-deferred-body tr[data-key]").length,
+        by: Object.fromEntries([...document.querySelectorAll("#sr-breakdown-body tr[data-method]")].map((tr) => [tr.dataset.method, tr.innerText.replace(/\s+/g, " ").trim()])),
+        setVis: getComputedStyle(document.getElementById("sr-settlements-panel")).display !== "none", defVis: getComputedStyle(document.getElementById("sr-deferred-panel")).display !== "none"}));
+      let k = await kp();
+      ok(k.rows === 3 && k.total === "560.00 EGP" && /^6 orders · 3 settlements$/.test(k.count) && k.changed === "1", "report: KPIs for the driver (560 EGP, 6 orders, 1 changed) " + JSON.stringify(k));
+      ok(/2 350\.00$/.test(k.by["Visa"] || "") && /2 70\.00$/.test(k.by["Cash"] || ""), "report: breakdown by settled method (legacy settlement included) " + JSON.stringify(k.by));
+      ok(k.def === "1" && /75\.00 EGP/.test(k.defAmt) && k.drows === 1, "report: open deferred KPI (1 order, 75 EGP)");
+      const drow = await R.page.evaluate(() => document.querySelector("#sr-deferred-body tr[data-key]").innerText);
+      ok(/260150008/.test(drow) && /Driver Three/.test(drow) && /customer abroad/.test(drow) && /os\.mgr/.test(drow) && /مؤجل منذ 3 يوم/.test(drow), "report: open deferral row (reason, approved by, days)");
+      await R.page.selectOption("#sr-view", "changed");
+      k = await kp();
+      ok(k.rows === 1 && k.total === "100.00 EGP" && !k.defVis, "report: 'payment method changed' view " + JSON.stringify([k.rows, k.total]));
+      await R.page.click("#sr-settlements-body tr.sr-row");
+      ok(await waitFor(() => R.page.evaluate(() => /تغيير وسيلة الدفع: كاش ← فيزا/.test((document.querySelector("#sr-settlements-body tr.sr-detail") || {}).innerText || ""))),
+        "report: expanding a settlement shows its orders with the change badge");
+      await R.page.selectOption("#sr-view", "after_deferral");
+      k = await kp();
+      ok(k.rows === 1 && k.total === "250.00 EGP", "report: 'settled after deferral' view");
+      await R.page.selectOption("#sr-view", "deferred");
+      k = await kp();
+      ok(!k.setVis && k.defVis && k.drows === 1 && k.total === "0.00 EGP", "report: 'currently deferred' view shows only open deferrals");
+      await R.page.selectOption("#sr-view", "all");
+      await R.page.selectOption("#sr-method", "Visa");
+      k = await kp();
+      ok(k.total === "350.00 EGP" && k.drows === 0, "report: payment-method filter (Visa)");
+      await R.page.selectOption("#sr-method", "");
+      const [dl] = await Promise.all([R.page.waitForEvent("download"), R.page.click("#btn-sr-csv")]);
+      const csv = fs.readFileSync(await dl.path(), "utf8");
+      ok(/Original Payment Method,Settled Payment Method,Payment Method Changed/.test(csv) && /260150001,100\.00,Cash,Visa,YES/.test(csv) && /Deferred \(open\).*260150008,75\.00,Cash/.test(csv),
+        "report: CSV export has original vs settled method + open deferrals");
+      ok(R.errors.length === 0, "report: no page errors " + R.errors.join(" | "));
+      await R.ctx.close();
+    }
 
     // 7. Driver sees desk-settled orders locked
     {

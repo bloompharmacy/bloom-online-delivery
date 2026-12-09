@@ -168,6 +168,15 @@ async function client(uid, claims) {
   await allowed(updateDoc(doc(mgr.db, `delivery_confirm/${S3}`), {deferral_status: "Rejected", deferral_decided_by: "os.mgr", last_updated: NOW}), "manager rejects a deferral");
   await allowed(updateDoc(doc(staff.db, `delivery_confirm/${S3}`), {deferral_status: "Pending", deferral_note: "again", last_updated: NOW}), "staff re-requests after a rejection");
   await denied(updateDoc(doc(drv.db, `delivery_confirm/${K1}`), {deferral_status: "Pending"}), "driver requests a deferral");
+  const S4 = "260100014_2026-12-08";
+  await adb.doc(`delivery_confirm/${S4}`).set({order_id: "260100014", agent_id: "DRV1", store_id: "Online", status: "Delivered", amount_collected: 90, payment_method: "Cash"});
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${S4}`), {settledPaymentMethod: "Visa", originalPaymentMethod: "Cash", paymentMethodChanged: true, last_updated: NOW}), "staff changes the payment method without settling");
+  await allowed(updateDoc(doc(staff.db, `delivery_confirm/${S4}`), {settlement_status: "settled", cash_settled: true, settled_at: NOW, settled_by: "staff1", settlement_id: "st3",
+    originalPaymentMethod: "Cash", settledPaymentMethod: "Visa", paymentMethodChanged: true, last_updated: NOW}), "staff settles with a changed payment method (audit fields)");
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${S4}`), {payment_method: "Visa", last_updated: NOW}), "staff overwrites the driver-recorded payment_method");
+  await denied(updateDoc(doc(drv.db, `delivery_confirm/${S4}`), {settledPaymentMethod: "Cash"}), "driver edits the settled payment method");
+  await allowed(getDocs(collection(mgr.db, "settlements")), "manager lists settlements (admin report)");
+  await allowed(getDocs(query(collection(mgr.db, "delivery_confirm"), where("settlement_status", "==", "deferred"))), "manager lists open deferrals (admin report)");
   await allowed(setDoc(doc(staff.db, "settlements/st1"), {agent_id: "DRV1", settled_by: "staff1", order_keys: [S2], total: 100}), "staff records a settlement");
   await allowed(getDoc(doc(staff.db, "settlements/st1")), "staff reads a settlement");
   await denied(updateDoc(doc(staff.db, "settlements/st1"), {total: 1}), "staff edits a settlement");

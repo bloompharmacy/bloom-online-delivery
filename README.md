@@ -42,8 +42,9 @@ Settlement lives on each order's `delivery_confirm/{order_id}_{date}` doc. Deliv
 | `deferral_note`, `deferral_requested_by`, `deferral_requested_at` | handover desk | the request |
 | `deferred_since`, `deferral_decided_by`, `deferral_decided_at` | manager (admin dashboard) | the decision; age badge counts from `deferred_since` |
 | `cash_settled` | driver's own tick (and the desk) | a hint only; it never hides an order from the desk |
+| `originalPaymentMethod`, `settledPaymentMethod`, `paymentMethodChanged` | handover desk, only while settling | how the driver recorded it vs how they paid the desk; `payment_method` itself is never changed |
 
-`settlements/{auto}` holds one record per money handover (agent_id, settled_by/at, order_keys, count, total, cash_due, by_method, deferred_included). Staff create and read it; nobody edits or deletes it.
+`settlements/{auto}` holds one record per money handover (agent_id, agent_name, settled_by/at, order_keys, count, total, cash_due, by_method by settled method, deferred_included, method_changes, and `orders[]` with each order's original vs settled method and wasDeferred). Staff create and read it; nobody edits or deletes it. Managers review it in Admin → Settlements · تسويات الحساب (filters, KPIs, per-settlement order list, open deferrals, CSV/Excel export).
 
 ## Tests
 ```
