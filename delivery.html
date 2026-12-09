@@ -791,6 +791,41 @@
     .ship-badge.express { background:#ff6b00; color:#fff; box-shadow:0 0 0 2px #ffd8b8; }
     .ship-badge.saver   { background:#eef0f3; color:#5b6472; font-weight:600; }
     .ship-badge.other   { background:#eef0f3; color:#5b6472; font-weight:600; }
+    /* --- Active order card (mobile-first rows; nothing may overflow) --- */
+    .order-assign-card { border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px;cursor:pointer;
+      background:var(--bg-card);max-width:100%;overflow:hidden;min-width:0; }
+    .oc-head { display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0; }
+    .oc-id { display:flex;align-items:center;gap:8px;min-width:0;flex-shrink:0; }
+    .oc-num { font-weight:700;font-size:15px;font-family:monospace;white-space:nowrap; }
+    .oc-zone { flex:0 1 auto;min-width:0;max-width:55%;font-size:12px;color:var(--muted);white-space:nowrap;
+      overflow:hidden;text-overflow:ellipsis;text-align:left; }
+    .oc-badges { display:flex;flex-wrap:wrap;gap:6px;margin-top:8px; }
+    .oc-badges > * { white-space:nowrap;flex-shrink:0; }
+    .oc-body { font-size:13px;line-height:1.7;margin-top:8px;min-width:0; }
+    .oc-line { display:flex;align-items:flex-start;gap:8px;min-width:0;margin-bottom:4px; }
+    .oc-line .oc-ico { flex-shrink:0;width:18px;text-align:center; }
+    .oc-line .oc-txt { flex:1 1 auto;min-width:0;overflow-wrap:anywhere; }
+    .oc-line .oc-txt .wa-btn { margin-inline-start:8px;vertical-align:middle; }
+    .oc-line .oc-txt .tr-btn { margin-top:2px; }
+    .oc-meta { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 12px;
+      margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:13px; }
+    .oc-meta > span { white-space:nowrap; }
+    .order-assign-card .btn-block { width:100%;margin-top:10px;padding:8px; }
+
+    /* --- History card: stacked rows --- */
+    .history-item.hist-card { display:block;max-width:100%;overflow:hidden; }
+    .hc-head { display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0; }
+    .hc-head .history-order { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+    .hc-head .history-status { flex-shrink:0; }
+    .hc-line { font-size:13px;color:var(--muted);line-height:1.5;margin-top:4px;overflow-wrap:anywhere; }
+    .hc-line strong { color:var(--text); }
+    .hc-foot { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+      margin-top:10px;padding-top:10px;border-top:1px solid var(--border); }
+    .hc-foot label { display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);white-space:nowrap; }
+    .hc-foot .settle-save { flex-shrink:0;min-width:64px; }
+    /* Other history lists (transfers) keep the grid but may not push past the card */
+    .history-item > * { min-width:0; }
+    .history-details { overflow-wrap:anywhere; }
     .order-assign-card.picked { border-color:var(--bloom) !important;box-shadow:0 0 0 2px var(--bloom-light); }
     .reorder-on .order-assign-card { cursor:pointer;user-select:none; }
     .route-nudge { display:flex;gap:6px; }
@@ -2453,8 +2488,9 @@
           const cssClass = STATUS_CSS[d.status] || 'postponed';
           const statusAr = STATUS_LABELS_AR[d.status] || d.status;
           const amount   = (d.amount_collected != null && d.amount_collected > 0)
-                           ? `· <strong>${formatEGP(d.amount_collected)}</strong>` : '';
-          const pmt      = d.payment_method ? `· ${arabicPayment(d.payment_method)}` : '';
+                           ? `<strong>${formatEGP(d.amount_collected)}</strong>` : '';
+          const pmt      = d.payment_method ? arabicPayment(d.payment_method) : '';
+          const moneyLine = [amount, pmt].filter(Boolean).join(' · ');
           const dateStr  = formatDateArabic(ts);
           const time     = formatTimeArabic(ts);
           const dur      = formatDurationAr(d.duration_minutes || 0);
@@ -2474,13 +2510,14 @@
             const t = d.deferred_since && d.deferred_since.toDate ? d.deferred_since.toDate() : null;
             return t ? Math.max(0, Math.floor((Date.now() - t.getTime()) / 86400000)) : 0;
           })();
+          const pill = 'display:inline-block;padding:3px 10px;border-radius:12px;font-weight:600;font-size:12px;white-space:nowrap;';
           const settleBlock = !isDelivered ? '' : deskSettled ? `
-                <div style="margin-top:8px;"><span class="settle-locked" style="display:inline-block;padding:3px 10px;border-radius:12px;background:#e6f4ea;color:#1e7e34;font-weight:600;font-size:12px;">✅ تم التحصيل</span></div>`
+                <div class="hc-foot"><span class="settle-locked" style="${pill}background:#e6f4ea;color:#1e7e34;">✅ تم التحصيل</span></div>`
             : (isDeferred && !deskSettled) ? `
-                <div style="margin-top:8px;"><span class="settle-deferred" style="display:inline-block;padding:3px 10px;border-radius:12px;background:#fff4e5;color:#b25e00;font-weight:600;font-size:12px;">⏸ مؤجل حسابه منذ ${deferDays} يوم</span></div>`
+                <div class="hc-foot"><span class="settle-deferred" style="${pill}background:#fff4e5;color:#b25e00;">⏸ مؤجل حسابه منذ ${deferDays} يوم</span></div>`
             : `
-                <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
-                  <label style="display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);">
+                <div class="hc-foot">
+                  <label>
                     <input type="checkbox" class="settle-cb" data-key="${escapeHtml(d.id)}" ${isSettled ? 'checked' : ''}>
                     تم تسوية العهدة
                   </label>
@@ -2489,14 +2526,14 @@
 
 
           return `
-            <div class="history-item">
-              <div class="history-order">#${escapeHtml(d.order_id)}</div>
-              <div class="history-details">
-                ${dateStr} ${time} · ${dur} ${slaIcon}<br>
-                ${amount} ${pmt}
-                ${settleBlock}
+            <div class="history-item hist-card">
+              <div class="hc-head">
+                <span class="history-order">#${escapeHtml(d.order_id)}</span>
+                <span class="history-status ${cssClass}">${escapeHtml(statusAr)}</span>
               </div>
-              <div class="history-status ${cssClass}">${escapeHtml(statusAr)}</div>
+              <div class="hc-line history-details">${dateStr} ${time} · ${dur} ${slaIcon}</div>
+              ${moneyLine ? `<div class="hc-line history-details">${moneyLine}</div>` : ''}
+              ${settleBlock}
             </div>
           `;
         }).join('');
@@ -3164,35 +3201,36 @@
             '<button type="button" data-act="down" data-key="' + escapeHtml(key) + '"' + (pos === view.length - 1 ? ' disabled' : '') + ' aria-label="down">▼</button></div>'
           : '';
 
-        return '<div class="order-assign-card' + (picked ? ' picked' : '') + '" data-key="' + escapeHtml(key) + '" style="' +
-          'border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px;cursor:pointer;' +
-          'background:var(--bg-card);">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">' +
-            '<span style="display:flex;align-items:center;gap:8px;">' + badge +
-              '<span style="font-weight:700;font-size:15px;font-family:monospace;">#' + escapeHtml(handover.order_id || '—') + '</span>' +
-              shipBadgeHtml(m.ship) +
-              (isNew ? '<span class="route-new">جديد</span>' : '') +
-              (isOld ? '<span class="route-old">من يوم سابق</span>' : '') +
-            '</span>' +
-            (_routeMode ? nudge : '<span style="font-size:12px;color:var(--muted);">' + escapeHtml(zoneName) + '</span>') +
+        const badges = shipBadgeHtml(m.ship) +
+          (isNew ? '<span class="route-new">جديد</span>' : '') +
+          (isOld ? '<span class="route-old">من يوم سابق</span>' : '');
+        return '<div class="order-assign-card' + (picked ? ' picked' : '') + '" data-key="' + escapeHtml(key) + '">' +
+          // Row 1: stop + order # (right) · area (left, truncated inside the card)
+          '<div class="oc-head">' +
+            '<span class="oc-id">' + badge + '<span class="oc-num">#' + escapeHtml(handover.order_id || '—') + '</span></span>' +
+            (_routeMode ? nudge : '<span class="oc-zone" dir="auto" title="' + escapeHtml(zoneName) + '">' + escapeHtml(zoneName) + '</span>') +
           '</div>' +
-          '<div style="font-size:13px;line-height:1.7;">' +
-            '<div>👤 ' + escapeHtml(m.customerName) + '</div>' +
-            '<div>📞 ' + phoneLinkHtml(m.phone) + waBtn + '</div>' +
-            '<div>📍 <span dir="auto">' + escapeHtml(m.address) + '</span>' +
+          // Row 2: badges strip (each pill stays on one line)
+          (badges ? '<div class="oc-badges">' + badges + '</div>' : '') +
+          // Body: customer / phone + WhatsApp / address + translate
+          '<div class="oc-body">' +
+            '<div class="oc-line"><span class="oc-ico">👤</span><span class="oc-txt">' + escapeHtml(m.customerName) + '</span></div>' +
+            '<div class="oc-line"><span class="oc-ico">📞</span><span class="oc-txt">' + phoneLinkHtml(m.phone) + waBtn + '</span></div>' +
+            '<div class="oc-line"><span class="oc-ico">📍</span><span class="oc-txt"><span dir="auto">' + escapeHtml(m.address) + '</span>' +
               ((!_routeMode && needsTranslation(m.address) && !_trCache[m.address])
                 ? '<button type="button" class="tr-btn" data-act="tr" data-key="' + escapeHtml(key) + '">' + trBtnLabel(m.address) + '</button>' : '') +
-            '</div>' +
+            '</span></div>' +
             (_trCache[m.address] ? trOutHtml(_trCache[m.address]) : '') +
-            (_routeMode ? '' :
-            '<div style="display:flex;gap:12px;margin-top:4px;">' +
-              '<span>💰 ' + escapeHtml(m.total) + '</span>' +
-              '<span>' + escapeHtml(m.paymentLabel) + '</span>' +
-              '<span>📦 ' + escapeHtml(m.productCount) + ' منتج</span>' +
-            '</div>') +
           '</div>' +
+          // Footer meta: amount · payment · items
           (_routeMode ? '' :
-          '<button type="button" class="btn btn-bloom btn-block" style="margin-top:10px;padding:8px;" ' +
+          '<div class="oc-meta">' +
+            '<span>💰 ' + escapeHtml(m.total) + '</span>' +
+            '<span>' + escapeHtml(m.paymentLabel) + '</span>' +
+            '<span>📦 ' + escapeHtml(m.productCount) + ' منتج</span>' +
+          '</div>') +
+          (_routeMode ? '' :
+          '<button type="button" class="btn btn-bloom btn-block" ' +
             'data-act="open" data-key="' + escapeHtml(key) + '">تأكيد التوصيل ←</button>') +
         '</div>';
       }).join('');
@@ -3564,7 +3602,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v3.1 (day summary, route order kept across deliveries/midnight, shipping badge + full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v3.2 (mobile card layout, day summary, route order kept across deliveries/midnight, shipping badge + full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 

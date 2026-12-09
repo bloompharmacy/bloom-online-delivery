@@ -335,7 +335,9 @@ async function loadRules() {
     await page.fill("#user-display", "Mona");
     await page.fill("#user-email", "mona@bloom.test");
     await page.click("#btn-save-user");
-    const mona = await waitFor(async () => !(await db.collection("users").where("username_lc", "==", "mona.k").get()).empty, 45000); // first saveUser call cold-starts the functions emulator worker
+    // saveUser writes the profile first and the hashed secret right after, so wait for both.
+    const mona = await waitFor(async () => { const q = await db.collection("users").where("username_lc", "==", "mona.k").get();
+      return !q.empty && (await db.doc(`user_secrets/${q.docs[0].id}`).get()).exists; }, 45000); // first saveUser call cold-starts the functions emulator worker
     const mDoc = mona ? (await db.collection("users").where("username_lc", "==", "mona.k").get()).docs[0] : null;
     ok(!!mDoc && !("passcode" in mDoc.data()) && mDoc.id !== "864200" && (await db.doc(`user_secrets/${mDoc.id}`).get()).exists, "admin: Add User goes through saveUser (hashed passcode, random id)");
     ok(await waitFor(() => page.evaluate(() => document.getElementById("users-body").innerText.includes("Mona.K"))), "admin: new user listed");
@@ -1330,6 +1332,109 @@ async function loadRules() {
     await page.fill("#username-input", "staff1"); await page.fill("#passcode-input", "424242");
     await page.click("#unlock-btn");
     ok(await waitFor(() => visible(page, "#main-app")), "reset: new passcode signs in");
+    await ctx.close();
+  }
+
+  // ---------------- PR 27: mobile card layout (360px / 412px) ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    await db.doc("agents/DRV9").set({agent_id: "DRV9", name: "Driver Nine", store_id: "Online", status: "active"});
+    await db.doc("agent_secrets/DRV9").set({agent_id: "DRV9", store_id: "Online", password: "7009"});
+    const LONG = [
+      ["260190001", "6th of October — Sheikh Zayed Extension Area", "Bloom Express", Date.now() - 2 * 86400000, "Building 12, Street 7, District 4, near the big mosque, 6th of October City, Giza Governorate, Egypt"],
+      ["260190002", "Haram", "Super Saver", Date.now(), "شارع الهرم الرئيسي بجوار محطة المترو عمارة ٥ الدور الثالث شقة ١٢"],
+      ["260190003", "Maadi", null, Date.now(), "Road 9"],
+    ];
+    for (const [id, zone, ship, when, addr] of LONG) {
+      await db.doc(`orders/9${id}`).set({shopifyOrderName: "#B" + id, total_price: "2118.50", financial_status: "pending", shippingMethod: ship,
+        tags: "Credit Card on Delivery",
+        customer: {first_name: "Abdelrahman Mohamed", last_name: "Elsayed Abdelaziz", phone: "+20 100 123 4567"},
+        shipping_address: {address1: addr, city: "Giza"}, line_items: [{}, {}, {}]});
+      await db.doc(`handover_log/${id}_${today}`).set({order_id: id, store_id: "Online", agent_id: "DRV9", zone_name: zone, status: "Handed Over",
+        handover_ts: admin.firestore.Timestamp.fromMillis(when)});
+    }
+    // History: delivered (settle checkbox), deferred, returned
+    const H = [["260190011", "Delivered", 2118, "InstaPay", {}], ["260190012", "Delivered", 450, "Cash", {settlement_status: "deferred", deferral_status: "Approved", deferred_since: admin.firestore.Timestamp.fromMillis(Date.now() - 3 * 86400000)}],
+      ["260190013", "Partially Delivered", 1200, "Partial Cash", {}], ["260190014", "Returned", 0, null, {}]];
+    for (const [id, status, amt, pm, extra] of H) {
+      await db.doc(`delivery_confirm/${id}_${today}`).set({order_id: id, agent_id: "DRV9", store_id: "Online", status, amount_collected: amt,
+        payment_method: pm, duration_minutes: 187, sla_status: "Late", confirm_ts: T, ...extra});
+    }
+    const {ctx, page, errors} = await newPage(browser);
+    await page.setViewportSize({width: 360, height: 740});
+    await page.goto(ORIGIN + "delivery.html");
+    await ready(page, "delivery.html");
+    await page.fill("#login-passcode", "7009");
+    await page.click("#btn-login");
+    ok(await waitFor(() => page.evaluate(() => document.querySelectorAll("#assigned-orders-list .order-assign-card").length === 3)), "layout: 3 cards shown");
+    // Every element of every card stays inside the card box; nothing scrolls sideways.
+    const outside = (sel) => page.evaluate((sel) => {
+      const bad = [];
+      document.querySelectorAll(sel).forEach((card) => {
+        const r = card.getBoundingClientRect();
+        card.querySelectorAll("*").forEach((el) => {
+          const b = el.getBoundingClientRect();
+          if (!b.width || !b.height) return;
+          if (b.left < r.left - 0.5 || b.right > r.right + 0.5) bad.push((el.className || el.tagName) + ":" + Math.round(b.left) + "-" + Math.round(b.right) + " in " + Math.round(r.left) + "-" + Math.round(r.right));
+        });
+      });
+      return bad;
+    }, sel);
+    const pageWide = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    // A pill is one line: a single client rect, no taller than ~1.6 lines of its font.
+    const brokenPills = (sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].filter((el) => {
+      const cs = getComputedStyle(el);   // two lines would be ≥ 2× the line box
+      const lh = (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5) * 1.8 + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 2;
+      return el.getClientRects().length !== 1 || el.getBoundingClientRect().height > lh;
+    }).map((el) => el.textContent.trim() + " h=" + el.getBoundingClientRect().height.toFixed(1) + " rects=" + el.getClientRects().length + " ws=" + getComputedStyle(el).whiteSpace + " lh=" + getComputedStyle(el).lineHeight), sel);
+    const rowOf = (sel, inner) => page.evaluate(([sel, inner]) => { const el = document.querySelector(sel + " " + inner); return el ? el.parentElement.className : null; }, [sel, inner]);
+    for (const w of [360, 412]) {
+      await page.setViewportSize({width: w, height: 740});
+      await page.waitForTimeout(150);
+      const bad = await outside("#assigned-orders-list .order-assign-card");
+      ok(bad.length === 0, `layout ${w}px: nothing overflows the order cards ` + bad.slice(0, 4).join(" | "));
+      ok(await pageWide() <= 0, `layout ${w}px: no horizontal scroll on the orders list`);
+      const pills = await brokenPills("#assigned-orders-list .oc-badges > *");
+      ok(pills.length === 0, `layout ${w}px: badges stay on one line ` + pills.join(" | "));
+    }
+    const c1 = '.order-assign-card[data-key^="260190001"]';
+    ok(await rowOf(c1, ".oc-num") === "oc-id" && await page.evaluate((c) => !!document.querySelector(c + " .oc-head .oc-zone") && !document.querySelector(c + " .oc-head .route-old"), c1), "layout: row 1 = stop/order # + area only");
+    ok(await page.evaluate((c) => { const b = document.querySelector(c + " .oc-badges"); return !!b && !!b.querySelector(".ship-badge.express") && !!b.querySelector(".route-old"); }, c1), "layout: row 2 = badges strip (express + من يوم سابق)");
+    ok(await page.evaluate((c) => { const z = document.querySelector(c + " .oc-zone"); return z.scrollWidth > z.clientWidth && getComputedStyle(z).textOverflow === "ellipsis"; }, c1), "layout: long area name truncated with … inside the card");
+    ok(await page.evaluate(() => !document.querySelector('.order-assign-card[data-key^="260190003"] .oc-badges')), "layout: no empty badges strip when an order has no badges");
+    ok(await page.evaluate((c) => { const m = document.querySelector(c + " .oc-meta"); const btn = document.querySelector(c + " [data-act=open]"); return !!m && m.children.length === 3 && m.nextElementSibling === btn; }, c1), "layout: footer meta (amount · payment · items) right above تأكيد التوصيل");
+    ok(await page.evaluate((c) => { const card = document.querySelector(c); const btn = card.querySelector("[data-act=open]"); return Math.abs(btn.getBoundingClientRect().width - (card.clientWidth - 28)) < 2; }, c1), "layout: تأكيد التوصيل is full width");
+    if (process.env.SHOT_DIR) { await page.setViewportSize({width: 360, height: 740}); await page.screenshot({path: process.env.SHOT_DIR + "/orders-360.png", fullPage: true}); }
+    // Reorder Mode keeps the same rows without overflow
+    await page.click("#btn-route-mode");
+    const badR = await outside("#assigned-orders-list .order-assign-card");
+    ok(badR.length === 0, "layout: Reorder Mode cards don't overflow " + badR.slice(0, 3).join(" | "));
+    await page.click("#btn-route-cancel");
+
+    // History tab
+    await page.setViewportSize({width: 360, height: 740});
+    await page.click('.tab-btn[data-tab="history"]');
+    await page.waitForTimeout(400);
+    await page.click("#btn-hist-search");
+    ok(await waitFor(() => page.evaluate(() => document.querySelectorAll(".hist-card").length === 4)), "layout: 4 history cards");
+    for (const w of [360, 412]) {
+      await page.setViewportSize({width: w, height: 740});
+      await page.waitForTimeout(150);
+      const bad = await outside(".hist-card");
+      ok(bad.length === 0, `history ${w}px: nothing overflows the history cards ` + bad.slice(0, 4).join(" | "));
+      ok(await pageWide() <= 0, `history ${w}px: no horizontal scroll`);
+      const pills = await brokenPills(".hist-card .history-status, .hist-card .settle-deferred");
+      ok(pills.length === 0, `history ${w}px: status + deferral pills on one line ` + pills.join(" | "));
+    }
+    if (process.env.SHOT_DIR) { await page.setViewportSize({width: 360, height: 740}); await page.screenshot({path: process.env.SHOT_DIR + "/history-360.png", fullPage: true}); }
+    const h1 = '.hist-card:has(.settle-cb[data-key="260190011_' + today + '"])';
+    ok(await page.evaluate((h) => { const c = document.querySelector(h); const head = c.querySelector(".hc-head"); return !!head.querySelector(".history-order") && !!head.querySelector(".history-status.delivered"); }, h1), "history: row 1 = order # + status badge");
+    ok(await page.evaluate((h) => { const l = [...document.querySelector(h).querySelectorAll(".hc-line")].map((x) => x.textContent.trim()); return l.length === 2 && /·/.test(l[0]) && /2,?118/.test(l[1]) && /انستا باي/.test(l[1]); }, h1), "history: row 2 = date/time + duration, then amount · payment");
+    ok(await page.evaluate((h) => { const f = document.querySelector(h + " .hc-foot"); return !!f && !!f.querySelector(".settle-cb") && !!f.querySelector(".settle-save") && getComputedStyle(f).borderTopStyle === "solid"; }, h1), "history: settle checkbox + حفظ on a divided footer row");
+    ok(await page.evaluate(() => [...document.querySelectorAll(".hist-card .hc-foot .settle-deferred")].length === 1), "history: deferral badge sits in the footer row");
+    ok(await page.evaluate(() => { const c = [...document.querySelectorAll(".hist-card")].find((x) => x.querySelector(".history-status.returned")); return !!c && !c.querySelector(".hc-foot"); }), "history: no footer on returns");
+    ok(errors.length === 0, "layout: no page errors " + errors.join(" | "));
     await ctx.close();
   }
 
