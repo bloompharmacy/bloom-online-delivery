@@ -383,7 +383,7 @@
              style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
       <button class="btn-login" id="btn-send-reset" style="margin-top:6px">Email me a reset link</button>
     </div>
-    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.5 (payout paging + missing-price guard, settlements report)</span></div>
+    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.6 (payout includes Partially Delivered, paging + missing-price guard)</span></div>
   </div>
 </div>
 
@@ -1053,7 +1053,7 @@
                 <option value="">All Routes</option>
               </select>
             </div>
-            <button class="btn btn-primary btn-sm" id="btn-payout-load">Load Delivered Orders</button>
+            <button class="btn btn-primary btn-sm" id="btn-payout-load">Load Delivered Orders (incl. partial)</button>
             <button class="btn btn-success btn-sm" id="btn-payout-save-all" style="display:none;">💾 Save All Changes</button>
           </div>
         </div>
@@ -1242,7 +1242,7 @@
        the row is de-duplicated under "Pending Approval" only.
      - super_admin sees everything across the system.
    =========================================================== */
-console.log('[Bloom Admin] Build: 2026-12-09 — v2.5 (payout paging + missing-price guard, settlements report)');
+console.log('[Bloom Admin] Build: 2026-12-09 — v2.6 (payout includes Partially Delivered, paging + missing-price guard)');
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, signOut,
@@ -5745,6 +5745,8 @@ function refreshSaveAllButton() {
   }
 }
 
+// A partially delivered order is still a completed trip: full matrix fee.
+const PAYOUT_STATUSES = ['Delivered', 'Partially Delivered'];
 async function loadPayoutOrders() {
   const driverId   = $('#payout-driver-select').value;
   const dateFrom   = ($('#payout-date-from').value || '').trim();
@@ -5850,11 +5852,11 @@ async function loadPayoutOrders() {
     // Every Delivered confirm for this driver, paged (a bare limit(500) with no
     // order could drop the selected period's orders once history passes 500).
     const snap = { docs: await fetchAllDocs('delivery_confirm',
-      [where('agent_id', '==', driverId), where('status', '==', 'Delivered')]) };
+      [where('agent_id', '==', driverId), where('status', 'in', PAYOUT_STATUSES)]) };
     snap.empty = snap.docs.length === 0;
 
     if (snap.empty) {
-      $('#payout-status').textContent = 'No delivered orders found for this driver.';
+      $('#payout-status').textContent = 'No delivered or partially delivered orders found for this driver.';
       $('#payout-body').innerHTML = '<tr><td colspan="9" class="empty-state">No delivered orders found</td></tr>';
       return;
     }
@@ -5932,6 +5934,7 @@ async function loadPayoutOrders() {
       const row = {
         docKey,
         order_id:   orderId,
+        status:     d.status || 'Delivered',
         date:       dateStr,
         zone_name:  zoneName,
         total:      orderTotal,
@@ -6025,7 +6028,8 @@ function renderPayoutTable() {
     }
 
     return '<tr' + (r.saved ? ' style="background:#f0fdf4;"' : '') + '>' +
-      '<td class="mono">' + escapeHtml(r.order_id) + '</td>' +
+      '<td class="mono">' + escapeHtml(r.order_id) +
+        (r.status === 'Partially Delivered' ? ' <span class="badge b-pending" title="Partially delivered — full trip fee">Partial</span>' : '') + '</td>' +
       '<td>' + escapeHtml(r.date) + '</td>' +
       '<td>' + (r.total ? r.total.toFixed(2) + ' EGP' : '—') + '</td>' +
       '<td><span style="font-size:12px;color:var(--muted);">' + escapeHtml(r.zone_name || '—') + '</span></td>' +
