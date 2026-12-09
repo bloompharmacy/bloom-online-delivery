@@ -1302,10 +1302,12 @@ function addCurrentOrder() {
   if (orders.find(o => o.order_id === order_id)) { showToast('Order already in list', 'warning'); return; }
   // zone_id and zone_name are both the route label (plain text, no DB reference)
   const zone_name = zone_id;
-  orders.push({ order_id, zone_id, zone_name });
+  const added = { order_id, zone_id, zone_name };
+  orders.push(added);
   try { localStorage.setItem(HO_KEY, JSON.stringify(orders)); } catch(e) {}
   renderOrders();
   showToast('Added ✓', 'success');
+  annotateCarryOver(added);
   document.getElementById('order-id-input').value = '';
   document.getElementById('order-id-input').classList.remove('scanned');
   validateAddBtn(); validateSubmit();
@@ -1327,9 +1329,13 @@ function renderOrders() {
     const m = getZoneMeta(o.zone_id);
     const dupStyle = o.duplicate ? 'border-color:#dc2626;background:#fef2f2;' : '';
     const dupBadge = o.duplicate ? '<span style="font-size:10px;color:#dc2626;font-weight:700;margin-left:4px">⚠ DUPLICATE TODAY</span>' : '';
+    const carryBadge = (o.carry && o.carry.length)
+      ? '<span class="carry-badge" style="font-size:10px;color:#92400e;background:#fef3c7;border-radius:6px;padding:1px 6px;font-weight:700;margin-left:4px">↪ from ' +
+          escapeHtml(o.carry.map(c => agentNameFor(c.agent_id) + ' (' + c.date + ')').join(', ')) + '</span>'
+      : '';
     return '<div class="order-item" style="' + dupStyle + '">' +
       '<div class="order-item-left">' +
-        '<span class="order-item-id">' + o.order_id + '</span>' + dupBadge +
+        '<span class="order-item-id">' + o.order_id + '</span>' + dupBadge + carryBadge +
         '<span class="zone-pill ' + m.pill + '">' + getZoneLabel(o) + '</span>' +
       '</div>' +
       '<button class="btn-remove" data-idx="' + realIdx + '">×</button>' +
@@ -1352,6 +1358,37 @@ function clearAll() {
   if (!confirm('Clear all orders?')) return;
   orders = []; try { localStorage.removeItem(HO_KEY); } catch(e) {}
   renderOrders();
+}
+
+// ── Carry-over / reassignment ─────────────────────────────────────────────────
+// An order still 'Handed Over' from an EARLIER day (the driver never marked
+// it) moves to the new driver: inside the same transaction that writes the
+// new entry, every such old entry becomes status 'Reassigned' (with who/when/
+// to whom), so it drops off the old driver's list and can't be confirmed
+// there. A same-day repeat is still a hard duplicate (unchanged).
+// Order IDs are digits only (validateAddBtn), so keys are {id}_{YYYY-MM-DD}[_r…].
+async function findCarryOver(order_id, todayUTC) {
+  const snap = await getDocs(query(collection(db, 'handover_log'), where('order_id', '==', order_id), limit(50)));
+  const todayPrefix = order_id + '_' + todayUTC;
+  return snap.docs
+    .filter(d => { const h = d.data() || {}; return h.status === 'Handed Over' && !h.isVoided && !d.id.startsWith(todayPrefix); })
+    .map(d => ({ key: d.id, agent_id: (d.data() || {}).agent_id || '', date: d.id.split('_')[1] || '' }));
+}
+
+function agentNameFor(id) {
+  const a = ((config && config.agents) || []).find(x => x.id === id);
+  return a ? a.name : (id || '—');
+}
+
+/** Show "↪ from Driver (date)" on a just-added order. Display only; submit re-checks. */
+async function annotateCarryOver(o) {
+  try {
+    const carry = await findCarryOver(o.order_id, new Date().toISOString().split('T')[0]);
+    if (!carry.length || !orders.includes(o)) return;
+    o.carry = carry;
+    try { localStorage.setItem(HO_KEY, JSON.stringify(orders)); } catch(e) {}
+    renderOrders();
+  } catch (e) { console.warn('[handover] carry-over lookup skipped:', e && e.code); }
 }
 
 // ── Submit — uses Firestore transaction for duplicate prevention ───────────────
@@ -1397,35 +1434,54 @@ async function submitHandover() {
       notes:       notes,
     };
 
+    // Older still-active entries of this order (earlier days) → reassigned below.
+    const carry = await findCarryOver(o.order_id, todayUTC);
+    if (carry.length) handoverPayload.reassigned_from = carry.map(c => c.key);
+
     // runTransaction makes the duplicate-check read and the writes atomic.
+    // All reads happen before any write (Firestore transaction rule).
     await runTransaction(db, async (tx) => {
       const indexSnap = await tx.get(indexRef);
+      let targetRef = orderRef;
 
-      if (!indexSnap.exists()) {
-        // ── First entry today ─────────────────────────────────────────────
-        tx.set(indexRef, { first_seen_ts: serverTimestamp(), store_id: session.store_id, date: todayUTC });
-        tx.set(orderRef, handoverPayload);
-        return;
-      }
+      if (indexSnap.exists()) {
+        // ── Order seen before today — check current handover status ────────
+        const prevSnap = await tx.get(orderRef);
+        if (prevSnap.exists()) {
+          const prevData   = prevSnap.data();
+          const prevStatus = prevData.status || '';
+          const isVoided   = !!prevData.isVoided;
 
-      // ── Order seen before today — check current handover status ──────────
-      const prevSnap = await tx.get(orderRef);
-      if (prevSnap.exists()) {
-        const prevData   = prevSnap.data();
-        const prevStatus = prevData.status || '';
-        const isVoided   = !!prevData.isVoided;
-
-        if (!REENTERABLE_STATUSES.includes(prevStatus) && !isVoided) {
-          // Still active or successfully delivered — hard duplicate.
-          throw new Error('DUPLICATE');
+          if (!REENTERABLE_STATUSES.includes(prevStatus) && !isVoided) {
+            // Still active or successfully delivered — hard duplicate.
+            throw new Error('DUPLICATE');
+          }
         }
+        // Previous attempt ended in a terminal/failed status (or handover_log
+        // doc was somehow missing). Allow re-entry as a fresh attempt.
+        // order_index is NOT updated — it keeps tracking the first entry date.
+        targetRef = doc(db, 'handover_log', o.order_id + '_' + todayUTC + '_r' + Date.now());
       }
-      // Previous attempt ended in a terminal/failed status (or handover_log
-      // doc was somehow missing). Allow re-entry as a fresh attempt.
-      const retryKey = o.order_id + '_' + todayUTC + '_r' + Date.now();
-      const retryRef = doc(db, 'handover_log', retryKey);
-      tx.set(retryRef, handoverPayload);
-      // order_index is NOT updated — it keeps tracking the first entry date.
+
+      const carrySnaps = await Promise.all(carry.map(c => tx.get(doc(db, 'handover_log', c.key))));
+
+      // ── Writes ───────────────────────────────────────────────────────────
+      if (!indexSnap.exists()) {
+        tx.set(indexRef, { first_seen_ts: serverTimestamp(), store_id: session.store_id, date: todayUTC });
+      }
+      tx.set(targetRef, handoverPayload);
+      carrySnaps.forEach(s => {
+        const h = s.exists() ? s.data() : null;
+        if (!h || h.status !== 'Handed Over' || h.isVoided) return;  // changed meanwhile
+        tx.update(s.ref, {
+          status:         'Reassigned',
+          reassigned_to:  agent_id,
+          reassigned_by:  session.username,
+          reassigned_at:  serverTimestamp(),
+          reassigned_key: targetRef.id,
+          last_updated:   serverTimestamp(),
+        });
+      });
     });
   }
 

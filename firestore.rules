@@ -49,6 +49,7 @@ service cloud.firestore {
       // and decide returns.
       allow update: if isStaff()
                     || (isAgent() && resource.data.agent_id == myAgentId()
+                        && resource.data.status != 'Reassigned'   // moved to another driver
                         && changesOnly(['status', 'last_updated']));
       allow delete: if isManager();
     }
