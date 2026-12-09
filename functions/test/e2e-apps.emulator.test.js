@@ -28,6 +28,7 @@ admin.initializeApp({projectId: PROJECT});
 const db = admin.firestore();
 
 let fails = 0, n = 0;
+const permissionErrors = [];  // any rules denial an app logged
 const ok = (c, m) => { n++; console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
 
 function rewrite(html) {
@@ -55,6 +56,7 @@ async function newPage(browser, seed) {
   page.on("dialog", (d) => d.accept().catch(() => {}));
   page.on("console", (m) => {
     const t = m.text();
+    if (/insufficient permissions|permission-denied|PERMISSION_DENIED/i.test(t)) permissionErrors.push(page.url().split("/").pop() + ": " + t.slice(0, 200));
     if (t.includes("[Bloom Delivery] Build:")) page.evaluate(() => { window.__bloomReady = true; }).catch(() => {});
     const a = t.match(/\[Bloom Delivery\] auth app: (\S+)/); if (a) page.__authApp = a[1];
   });
@@ -118,8 +120,26 @@ async function seed() {
   }
 }
 
+// Step 7: run every app flow under the real firestore.rules (set NO_RULES=1 to skip).
+async function loadRules() {
+  if (process.env.NO_RULES) return;
+  const content = fs.readFileSync(path.join(ROOT, "firestore.rules"), "utf8");
+  const r = await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}:securityRules`, {
+    method: "PUT", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({rules: {files: [{name: "firestore.rules", content}]}}),
+  });
+  if (!r.ok) throw new Error("rules load failed: " + (await r.text()));
+  console.log("[e2e] firestore.rules loaded into the emulator");
+}
+
 (async () => {
+  await loadRules();
   await seed();
+  // Warm the callables: the emulator spawns each function's worker on first
+  // call (slow here: metadata lookups time out), which made the first UI call
+  // racy. An unauthenticated call just gets rejected, but the worker is up.
+  await Promise.all(["login", "saveUser", "createAgent", "setOwnPasscode"].map((fn) =>
+    fetch(`http://127.0.0.1:5001/${PROJECT}/europe-west1/${fn}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: '{"data":{}}'}).catch(() => {})));
   // The page is served from a routed origin; let it reach the local emulators.
   const browser = await chromium.launch({args: ["--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessRespectPreflightResults"]});
 
@@ -610,6 +630,7 @@ async function seed() {
     await ctx.close();
   }
 
+  ok(permissionErrors.length === 0, "rules: no app hit a permission error" + (permissionErrors.length ? "\n  " + permissionErrors.join("\n  ") : ""));
   await browser.close();
   console.log(fails ? `\n${fails} of ${n} FAILED` : `\nALL ${n} PASSED`);
   process.exit(fails ? 1 : 0);

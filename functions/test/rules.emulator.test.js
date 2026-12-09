@@ -1,0 +1,171 @@
+/*
+ * Firestore rules test (Step 7). Loads ../../firestore.rules into the
+ * Firestore emulator and checks each identity's allowed / denied access.
+ *
+ *   firebase emulators:exec --project demo-bloom-online --only auth,firestore \
+ *     "node functions/test/rules.emulator.test.js"
+ */
+const fs = require("fs");
+const path = require("path");
+const admin = require("firebase-admin");
+const {initializeApp, deleteApp} = require("firebase/app");
+const {getAuth, connectAuthEmulator, signInWithCustomToken, signInAnonymously} = require("firebase/auth");
+const {getFirestore, connectFirestoreEmulator, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc,
+  collection, query, where, getDocs} = require("firebase/firestore");
+
+const PROJECT = process.env.GCLOUD_PROJECT || "demo-bloom-online";
+const RULES = fs.readFileSync(path.join(__dirname, "..", "..", "firestore.rules"), "utf8");
+admin.initializeApp({projectId: PROJECT});
+const adb = admin.firestore();
+
+let fails = 0, n = 0;
+const ok = (c, m) => { n++; console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
+const allowed = async (p, m) => { try { await p; ok(true, "allow " + m); } catch (e) { ok(false, "allow " + m + " — " + e.code); } };
+const denied = async (p, m) => { try { await p; ok(false, "deny " + m + " — was allowed"); } catch (e) { ok(e.code === "permission-denied", "deny " + m + (e.code === "permission-denied" ? "" : " — " + e.code)); } };
+
+async function loadRules() {
+  const r = await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}:securityRules`, {
+    method: "PUT", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({rules: {files: [{name: "firestore.rules", content: RULES}]}}),
+  });
+  if (!r.ok) throw new Error("rules load failed: " + (await r.text()));
+}
+
+let appN = 0;
+async function client(uid, claims) {
+  const app = initializeApp({projectId: PROJECT, apiKey: "fake-key"}, "c" + (appN++));
+  const auth = getAuth(app);
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", {disableWarnings: true});
+  if (uid === null) await signInAnonymously(auth);
+  else if (uid) await signInWithCustomToken(auth, await admin.auth().createCustomToken(uid, claims || {}));
+  const db = getFirestore(app);
+  connectFirestoreEmulator(db, "127.0.0.1", 8080);
+  return {app, db};
+}
+
+(async () => {
+  await loadRules();
+  const T = admin.firestore.Timestamp.now();
+  const NOW = new Date();
+  const K1 = "260100001_2026-12-09", K2 = "260100002_2026-12-09";
+  const b = adb.batch();
+  b.set(adb.doc("users/2222"), {username: "os.mgr", role: "store_admin", store_id: "Online", uid: "u-mgr", email: "mgr@bloom.test"});
+  b.set(adb.doc("users/u_staff"), {username: "staff1", role: "staff", store_id: "Online", uid: "u-staff", email: "staff1@bloom.test"});
+  b.set(adb.doc("users/u_other"), {username: "staff2", role: "staff", store_id: "Online", uid: "u-other", email: "staff2@bloom.test"});
+  b.set(adb.doc("agents/DRV1"), {agent_id: "DRV1", name: "D1", store_id: "Online", status: "active"});
+  b.set(adb.doc("agents/DRV2"), {agent_id: "DRV2", name: "D2", store_id: "Online", status: "active"});
+  b.set(adb.doc("agent_secrets/DRV1"), {password: "7001"});
+  b.set(adb.doc("user_secrets/2222"), {hash: "x"});
+  b.set(adb.doc("login_attempts/user:os.mgr"), {count: 1});
+  b.set(adb.doc("orders/6784571605300"), {shopifyOrderName: "#B260100001", total_price: "100"});
+  b.set(adb.doc(`handover_log/${K1}`), {order_id: "260100001", agent_id: "DRV1", store_id: "Online", status: "Handed Over", handover_ts: T});
+  b.set(adb.doc(`handover_log/${K2}`), {order_id: "260100002", agent_id: "DRV2", store_id: "Online", status: "Handed Over", handover_ts: T});
+  b.set(adb.doc(`order_index/${K1}`), {store_id: "Online"});
+  b.set(adb.doc(`delivery_confirm/${K2}`), {order_id: "260100002", agent_id: "DRV2", status: "Delivered"});
+  b.set(adb.doc("zones/Z1"), {name: "Z1", store_id: "Online"});
+  b.set(adb.doc("config/shippingMatrix"), {matrix: {}});
+  b.set(adb.doc("agent_payout/p1"), {agent_id: "DRV1", shipping_fee: 10});
+  b.set(adb.doc("transfers/t1"), {created_by_agent: "DRV1", status: "Pending"});
+  b.set(adb.doc("audit_log/a1"), {action: "x"});
+  await b.commit();
+
+  const mgr = await client("u-mgr", {role: "store_admin", store_id: "Online", user_id: "2222"});
+  const sa = await client("u-sa", {role: "super_admin", store_id: "*", user_id: "1111"});
+  const staff = await client("u-staff", {role: "staff", store_id: "Online", user_id: "u_staff"});
+  const drv = await client("anon-drv1", {role: "agent", store_id: "Online", agent_id: "DRV1"});
+  const anon = await client(null);
+  const none = await client(undefined);
+
+  // Secrets: nobody
+  for (const [who, c] of [["manager", mgr], ["super_admin", sa], ["staff", staff], ["driver", drv], ["anonymous", anon]]) {
+    await denied(getDoc(doc(c.db, "agent_secrets/DRV1")), `${who} reads agent_secrets`);
+    await denied(getDoc(doc(c.db, "user_secrets/2222")), `${who} reads user_secrets`);
+    await denied(getDoc(doc(c.db, "login_attempts/user:os.mgr")), `${who} reads login_attempts`);
+  }
+  await denied(setDoc(doc(sa.db, "agent_secrets/X"), {password: "1"}), "super_admin writes agent_secrets");
+  await denied(setDoc(doc(sa.db, "user_secrets/X"), {hash: "1"}), "super_admin writes user_secrets");
+
+  // Signed-out / claim-less clients see no app data
+  await denied(getDoc(doc(none.db, "orders/6784571605300")), "signed-out reads orders");
+  await denied(getDoc(doc(anon.db, `handover_log/${K1}`)), "anonymous (no claims) reads handover_log");
+  await denied(getDocs(collection(anon.db, "users")), "anonymous lists users");
+  await denied(getDoc(doc(anon.db, "zones/Z1")), "anonymous reads zones");
+  await denied(getDoc(doc(anon.db, "unknown_collection/x")), "anything outside the listed collections");
+
+  // Shopify sync keeps today's access to orders + dailyStats
+  // The Shopify sync uses the Admin SDK (bypasses rules); no browser may write orders.
+  await allowed(adb.doc("orders/999").set({shopifyOrderName: "#B1"}), "Shopify sync (Admin SDK) writes orders");
+  for (const [who, c] of [["anonymous", anon], ["staff", staff], ["super_admin", sa], ["driver", drv]]) {
+    await denied(setDoc(doc(c.db, "orders/998"), {shopifyOrderName: "#B2"}), `${who} writes orders`);
+  }
+  await denied(setDoc(doc(anon.db, "dailyStats/2026-12-09_Online"), {total: 1}), "anonymous writes dailyStats");
+  await allowed(setDoc(doc(mgr.db, "dailyStats/2026-12-09_Online"), {total: 1}), "manager writes dailyStats (admin dashboard cache)");
+  await allowed(getDocs(query(collection(drv.db, "orders"), where("shopifyOrderName", "==", "#B260100001"))), "driver looks up a Shopify order");
+
+  // Users
+  await allowed(getDocs(collection(mgr.db, "users")), "manager lists users");
+  await allowed(getDoc(doc(staff.db, "users/u_staff")), "staff reads own profile by id");
+  await allowed(getDocs(query(collection(staff.db, "users"), where("uid", "==", "u-staff"))), "staff finds own profile by uid");
+  await denied(getDoc(doc(staff.db, "users/u_other")), "staff reads another user's profile");
+  await denied(getDocs(collection(staff.db, "users")), "staff lists all users");
+  await denied(getDoc(doc(drv.db, "users/2222")), "driver reads users");
+  await denied(updateDoc(doc(mgr.db, "users/u_staff"), {role: "super_admin"}), "manager edits a profile directly (callables only)");
+
+  // Agents
+  await allowed(getDocs(query(collection(staff.db, "agents"), where("store_id", "==", "Online"))), "staff lists drivers (handover)");
+  await allowed(getDoc(doc(drv.db, "agents/DRV1")), "driver reads own profile");
+  await denied(getDoc(doc(drv.db, "agents/DRV2")), "driver reads another driver");
+  await allowed(updateDoc(doc(mgr.db, "agents/DRV2"), {status: "inactive", last_updated: NOW}), "manager (de)activates a driver");
+  await denied(updateDoc(doc(mgr.db, "agents/DRV2"), {passcode: "1"}), "manager writes a driver passcode directly");
+  await denied(updateDoc(doc(drv.db, "agents/DRV1"), {status: "active"}), "driver edits own profile");
+
+  // Handover chain
+  const K3 = "260100003_2026-12-09";
+  await allowed(setDoc(doc(staff.db, `handover_log/${K3}`), {order_id: "260100003", agent_id: "DRV1", store_id: "Online", status: "Handed Over"}), "staff creates handover_log");
+  await allowed(setDoc(doc(staff.db, `order_index/${K3}`), {store_id: "Online"}), "staff creates order_index");
+  await denied(setDoc(doc(staff.db, `order_index/${K1}`), {store_id: "X"}, {merge: true}), "order_index overwrite");
+  await denied(deleteDoc(doc(staff.db, `handover_log/${K3}`)), "staff deletes handover_log");
+  await allowed(deleteDoc(doc(mgr.db, `handover_log/${K3}`)), "manager deletes handover_log");
+  await denied(setDoc(doc(drv.db, `handover_log/X_2026-12-09`), {agent_id: "DRV1"}), "driver creates handover_log");
+  await allowed(getDocs(query(collection(drv.db, "handover_log"), where("agent_id", "==", "DRV1"), where("status", "==", "Handed Over"))), "driver lists own assignments");
+  await denied(getDocs(collection(drv.db, "handover_log")), "driver lists all handovers");
+  await allowed(updateDoc(doc(drv.db, `handover_log/${K1}`), {status: "Delivered", last_updated: NOW}), "driver sets status on own handover");
+  await denied(updateDoc(doc(drv.db, `handover_log/${K2}`), {status: "Delivered"}), "driver updates another driver's handover");
+  await denied(updateDoc(doc(drv.db, `handover_log/${K1}`), {agent_id: "DRV2"}), "driver reassigns a handover");
+
+  // Delivery confirmations
+  await allowed(getDoc(doc(drv.db, `delivery_confirm/${K1}`)), "driver checks a not-yet-confirmed order");
+  await allowed(setDoc(doc(drv.db, `delivery_confirm/${K1}`), {order_id: "260100001", agent_id: "DRV1", status: "Returned", return_approval_status: "Pending"}), "driver confirms own order");
+  await denied(setDoc(doc(drv.db, `delivery_confirm/X_2026-12-09`), {agent_id: "DRV2"}), "driver confirms as another driver");
+  await denied(getDoc(doc(drv.db, `delivery_confirm/${K2}`)), "driver reads another driver's confirmation");
+  await allowed(getDocs(query(collection(drv.db, "delivery_confirm"), where("agent_id", "==", "DRV1"))), "driver lists own history");
+  await allowed(updateDoc(doc(drv.db, `delivery_confirm/${K1}`), {cash_settled: true, last_updated: NOW}), "driver saves cash settlement");
+  await denied(updateDoc(doc(drv.db, `delivery_confirm/${K1}`), {return_approval_status: "Approved"}), "driver approves own return");
+  await allowed(updateDoc(doc(mgr.db, `delivery_confirm/${K1}`), {return_approval_status: "Approved", fee_finalized: true}), "manager approves a return");
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${K1}`), {return_approval_status: "Rejected"}), "staff decides a return");
+  await allowed(getDoc(doc(staff.db, `delivery_confirm/${K2}`)), "staff reads confirmations (handover history)");
+
+  // Transfers
+  await allowed(addDoc(collection(drv.db, "transfers"), {created_by_agent: "DRV1", status: "Pending", value: null}), "driver creates a transfer");
+  await denied(addDoc(collection(drv.db, "transfers"), {created_by_agent: "DRV1", status: "Approved", value: 99}), "driver creates a pre-approved transfer");
+  await denied(updateDoc(doc(drv.db, "transfers/t1"), {status: "Approved"}), "driver approves a transfer");
+  await allowed(updateDoc(doc(mgr.db, "transfers/t1"), {status: "Approved", value: 30}), "manager approves a transfer");
+
+  // Ledgers + reference data
+  await allowed(setDoc(doc(mgr.db, "agent_payout/p2"), {agent_id: "DRV1", shipping_fee: 20}), "manager saves agent_payout");
+  await denied(getDoc(doc(staff.db, "agent_payout/p1")), "staff reads agent_payout");
+  await denied(getDoc(doc(drv.db, "agent_payout/p1")), "driver reads agent_payout");
+  await allowed(addDoc(collection(staff.db, "audit_log"), {action: "login"}), "staff writes audit_log");
+  await denied(getDoc(doc(staff.db, "audit_log/a1")), "staff reads audit_log");
+  await allowed(getDoc(doc(mgr.db, "audit_log/a1")), "manager reads audit_log");
+  await denied(updateDoc(doc(sa.db, "audit_log/a1"), {action: "y"}), "audit_log edit");
+  await allowed(getDoc(doc(drv.db, "zones/Z1")), "driver reads zones");
+  await denied(setDoc(doc(staff.db, "zones/Z9"), {name: "x"}), "staff writes zones");
+  await allowed(setDoc(doc(mgr.db, "zones/Z9"), {name: "x"}), "manager writes zones");
+  await allowed(getDoc(doc(mgr.db, "config/shippingMatrix")), "manager reads the payout matrix");
+  await denied(setDoc(doc(drv.db, "config/shippingMatrix"), {matrix: {}}), "driver writes config");
+
+  for (const c of [mgr, sa, staff, drv, anon, none]) await deleteApp(c.app);
+  console.log(fails ? `\n${fails} of ${n} FAILED` : `\nALL ${n} PASSED`);
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
