@@ -4,6 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
   <title>Bloom — Handover</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#b22025">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
   <script src="https://unpkg.com/@zxing/library@latest"></script>
@@ -38,6 +42,10 @@
     .top-bar-user-sub { font-size:11px; color:var(--bloom); font-weight:600; margin-top:1px; }
     .btn-logout { padding:8px 16px; background:transparent; border:1.5px solid var(--border); border-radius:var(--radius-full); font-size:13px; color:var(--muted); cursor:pointer; transition:border-color .2s,color .2s; }
     .btn-logout:hover { border-color:var(--error); color:var(--error); }
+    .top-bar-actions { display:flex; align-items:center; gap:8px; }
+    .btn-portal { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; background:transparent; border:1.5px solid var(--border); border-radius:var(--radius-full); font-size:13px; font-weight:600; color:var(--bloom); text-decoration:none; cursor:pointer; transition:border-color .2s,background .2s; }
+    .btn-portal:hover { border-color:var(--bloom); background:var(--bloom-light); }
+    .btn-portal svg { width:15px; height:15px; }
     .tabs { display:flex; gap:6px; padding:16px 16px 0; max-width:640px; margin:0 auto; }
     .tab-btn { flex:1; padding:12px; border:none; border-radius:var(--radius) var(--radius) 0 0; background:var(--surface); color:var(--muted); font-family:'Sora',sans-serif; font-size:13px; font-weight:600; cursor:pointer; opacity:.6; }
     .tab-btn.active { opacity:1; color:var(--bloom); border-bottom:2px solid var(--bloom); }
@@ -232,7 +240,13 @@
         <div class="top-bar-user-sub" id="display-user"></div>
       </div>
     </div>
-    <button class="btn-logout" id="logout-btn">Logout</button>
+    <div class="top-bar-actions">
+      <a class="btn-portal" href="portal.html" title="Back to Bloom Online Manager (all apps)">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 3h7v7H3V3zm11 0h7v7h-7V3zM3 14h7v7H3v-7zm11 0h7v7h-7v-7z"/></svg>
+        Portal
+      </a>
+      <button class="btn-logout" id="logout-btn">Logout</button>
+    </div>
   </div>
   <div class="tabs">
     <button class="tab-btn active" id="tab-scan-btn">📦 New Handover</button>
