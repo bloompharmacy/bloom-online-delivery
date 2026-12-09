@@ -1090,7 +1090,7 @@ async function loadRules() {
       }
       await batch.commit();
     }
-    for (const [id, st] of [["260179901", "Delivered"], ["260179902", "Delivered"], ["260179903", "Delivered"]]) {
+    for (const [id, st] of [["260179901", "Delivered"], ["260179902", "Delivered"], ["260179903", "Delivered"], ["260179904", "Partially Delivered"], ["260179905", "Returned"]]) {
       await db.doc(`delivery_confirm/${id}_${today}`).set({order_id: id, agent_id: "DRV4", store_id: "Online", status: st, amount_collected: 100, confirm_ts: T});
       await db.doc(`handover_log/${id}_${today}`).set({order_id: id, agent_id: "DRV4", store_id: "Online", status: st, zone_name: "Z", handover_ts: T});
     }
@@ -1105,8 +1105,10 @@ async function loadRules() {
     await P.page.selectOption("#payout-driver-select", "DRV4");
     await P.page.fill("#payout-date-from", today); await P.page.fill("#payout-date-to", today);
     await P.page.click("#btn-payout-load");
-    ok(await waitFor(() => P.page.evaluate(() => document.querySelectorAll("#payout-body .payout-from").length === 3), 40000),
-      "payout: today's 3 delivered orders load even with 520+ older ones (paged)");
+    ok(await waitFor(() => P.page.evaluate(() => document.querySelectorAll("#payout-body .payout-from").length === 4), 40000),
+      "payout: today's 3 delivered + 1 partially delivered load even with 520+ older ones (paged); returns excluded");
+    ok(await P.page.evaluate(() => { const tr = [...document.querySelectorAll("#payout-body tr")].find((t) => t.innerText.includes("260179904")); return !!tr && /Partial/.test(tr.innerText); }),
+      "payout: partially delivered order is marked 'Partial'");
     const idxOf = (id) => P.page.evaluate((oid) => { const tr = [...document.querySelectorAll("#payout-body tr")].find((t) => t.innerText.includes(oid)); return tr ? tr.querySelector(".payout-from").dataset.idx : null; }, id);
     const setRow = async (id, from, to) => { const i = await idxOf(id); await P.page.selectOption(`.payout-from[data-idx="${i}"]`, from); await P.page.selectOption(`.payout-to[data-idx="${i}"]`, to); return i; };
     const fee = (i) => P.page.evaluate((x) => document.getElementById("payout-fee-" + x).textContent, i);
@@ -1117,7 +1119,9 @@ async function loadRules() {
     ok(await fee(i2) === "30.00 + 5.00 = 35.00 EGP", "payout: same-zone selfFee + extra fee (30 + 5)");
     const i3 = await setRow("260179903", "PA1", "PA3");
     ok(/No price for PA1 → PA3/.test(await fee(i3)), "payout: missing matrix price is flagged, not shown as 0");
-    ok(/Total Shipping Fees: 90\.00 EGP/.test(await P.page.evaluate(() => document.getElementById("payout-total-row").textContent)), "payout: total = 55 + 35");
+    const i4 = await setRow("260179904", "PA2", "PA1");
+    ok(await fee(i4) === "55.00 EGP", "payout: partially delivered gets the full matrix trip fee (55)");
+    ok(/Total Shipping Fees: 145\.00 EGP/.test(await P.page.evaluate(() => document.getElementById("payout-total-row").textContent)), "payout: total = 55 + 35 + 55");
     await P.page.click(`.payout-row-save[data-idx="${i3}"]`);
     await P.page.waitForTimeout(800);
     ok(!(await db.doc(`agent_payout/DRV4_260179903_${today}`).get()).exists, "payout: row with no matrix price is NOT saved");
@@ -1128,6 +1132,8 @@ async function loadRules() {
     ok(p1.shipping_fee === 55 && p1.base_fee === 55 && p1.extra_fees === 0 && p1.from_zone === "PA1" && p1.to_zone === "PA2" && p1.date === today && p1.agent_id === "DRV4" && p1.store_id === "Online",
       "payout: agent_payout row 1 = 55 (base 55, extra 0) " + JSON.stringify({f: p1.shipping_fee, b: p1.base_fee}));
     ok(p2.shipping_fee === 35 && p2.base_fee === 30 && p2.extra_fees === 5, "payout: agent_payout row 2 = 35 (base 30 + extra 5)");
+    const p4 = (await db.doc(`agent_payout/DRV4_260179904_${today}`).get()).data() || {};
+    ok(p4.shipping_fee === 55 && p4.base_fee === 55 && p4.from_zone === "PA2" && p4.to_zone === "PA1", "payout: partially delivered row saved at the full fee (55)");
     ok(!(await db.doc(`agent_payout/DRV4_260179903_${today}`).get()).exists, "payout: Save All skips the row with no price");
     ok(P.errors.length === 0, "payout: no page errors " + P.errors.join(" | "));
     await P.ctx.close();
