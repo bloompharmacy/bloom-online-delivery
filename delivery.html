@@ -779,6 +779,12 @@
     .route-badge { min-width:28px;height:28px;border-radius:14px;background:var(--bloom);color:#fff;
       font-weight:700;font-size:14px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px; }
     .route-badge.empty { background:var(--surface-2, #f3f4f6);color:var(--muted);border:1px dashed var(--border); }
+    .day-summary { display:flex; gap:8px; margin-bottom:12px; }
+    .day-summary .ds { flex:1; text-align:center; border-radius:10px; padding:8px 4px; background:var(--surface-2, #f3f4f6); }
+    .day-summary .ds b { display:block; font-size:20px; line-height:1.2; }
+    .day-summary .ds span { font-size:11.5px; color:var(--muted); }
+    .day-summary .ds.done { background:#e8f7ee; } .day-summary .ds.done b { color:#15803d; }
+    .day-summary .ds.left { background:#fff4e5; } .day-summary .ds.left b { color:#b45309; }
     .route-new { font-size:11px;font-weight:700;color:var(--info);background:var(--info-bg);border-radius:8px;padding:1px 8px; }
     .route-old { font-size:11px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:8px;padding:1px 8px; }
     .ship-badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; white-space:nowrap; }
@@ -909,6 +915,11 @@
               <button type="button" class="btn btn-outline-bloom btn-sm" id="btn-route-mode" style="padding:6px 12px;display:none;">↕️ ترتيب المسار</button>
               <button type="button" class="btn btn-outline-bloom btn-sm" id="btn-refresh-orders" style="padding:6px 14px;">🔄 تحديث</button>
             </div>
+          </div>
+          <div class="day-summary" id="day-summary" style="display:none;">
+            <div class="ds"><b id="ds-total">0</b><span>إجمالي الأوردرات</span></div>
+            <div class="ds done"><b id="ds-delivered">0</b><span>تم تسليم</span></div>
+            <div class="ds left"><b id="ds-left">0</b><span>متبقي</span></div>
           </div>
           <div class="route-hint" id="route-hint" style="display:none;">اضغط على الطلبات بترتيب المسار (١، ٢، ٣…). اضغط على طلب مرقّم لإلغاء رقمه، أو استخدم ▲▼ للتبديل.</div>
           <div id="assigned-orders-list">
@@ -2196,6 +2207,7 @@
           notes:            notes || '',
           photos:           [],                          // future-ready
           confirm_ts:       serverTimestamp(),
+          confirm_day:      localDayStr(),             // driver's local day → today's summary counts
           duration_minutes: durationMin,
           sla_status:       slaStatus,
           handover_ref:     docKey                      // backlink for joins in admin
@@ -2957,32 +2969,44 @@
     let _routeWorking  = [];     // docKeys in on-screen order while reordering
     let _routePicked   = [];     // docKeys tapped in Reorder Mode, in tap order
 
-    function _routeKey() {
-      const d = new Date();
-      const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-      return 'bloom_os_pref_route_' + ((_session && _session.agent_id) || 'x') + '_' + day;
-    }
+    // ONE saved route per driver (bloom_os_pref_route_<agent>). It is changed
+    // ONLY by Save in Reorder Mode — delivering an order, refreshing, reloading
+    // or passing midnight never touches it. (It used to be per calendar day, so
+    // it vanished at midnight while carried-over orders were still on the list.)
+    // Each saved order keeps its stop number: delivering #10 leaves 9 and 11.
+    function _routeKey() { return 'bloom_os_pref_route_' + ((_session && _session.agent_id) || 'x'); }
     function loadRouteOrder() {
-      try { const v = JSON.parse(localStorage.getItem(_routeKey()) || 'null'); return Array.isArray(v) ? v : null; }
-      catch (_) { return null; }
+      try {
+        let v = JSON.parse(localStorage.getItem(_routeKey()) || 'null');
+        if (!Array.isArray(v)) {
+          // One-time pick-up of a route saved by the previous (per-day) version.
+          const prefix = _routeKey() + '_';
+          const old = Object.keys(localStorage).filter(k => k.startsWith(prefix)).sort().pop();
+          if (old) { v = JSON.parse(localStorage.getItem(old) || 'null'); if (Array.isArray(v)) localStorage.setItem(_routeKey(), JSON.stringify(v)); }
+        }
+        return Array.isArray(v) ? v : null;
+      } catch (_) { return null; }
     }
     function saveRouteOrder(keys) {
       try {
-        // Drop older days' route keys for this driver so storage stays small.
-        const prefix = 'bloom_os_pref_route_' + ((_session && _session.agent_id) || 'x') + '_';
-        Object.keys(localStorage).forEach(k => { if (k.startsWith(prefix) && k !== _routeKey()) localStorage.removeItem(k); });
+        // Drop the old per-day keys for this driver so storage stays small.
+        const prefix = _routeKey() + '_';
+        Object.keys(localStorage).forEach(k => { if (k.startsWith(prefix)) localStorage.removeItem(k); });
         localStorage.setItem(_routeKey(), JSON.stringify(keys));
       } catch (_) {}
     }
 
-    /** Current display order: saved route first, unsaved (new) orders after. */
+    /** Current display order: saved route first, unsaved (new) orders after.
+     *  stop: docKey → its saved stop number (1-based position in the saved route). */
     function orderedAssignedKeys() {
       const present = _assignedItems.map(i => i.docKey);
       const saved = loadRouteOrder();
-      if (!saved) return { keys: present, newKeys: new Set() };
+      if (!saved) return { keys: present, newKeys: new Set(), stop: {} };
       const inSaved = saved.filter(k => present.includes(k));
+      if (!inSaved.length) return { keys: present, newKeys: new Set(), stop: {} };   // stale route: nothing left on it
       const extra = present.filter(k => !saved.includes(k));
-      return { keys: inSaved.concat(extra), newKeys: new Set(inSaved.length ? extra : []) };
+      const stop = {}; saved.forEach((k, i) => { stop[k] = i + 1; });
+      return { keys: inSaved.concat(extra), newKeys: new Set(extra), stop };
     }
 
     /** Egyptian phone → WhatsApp number (digits, country code 20), or null. */
@@ -3110,9 +3134,8 @@
         return;
       }
       const byKey = Object.fromEntries(_assignedItems.map(i => [i.docKey, i]));
-      const { keys, newKeys } = orderedAssignedKeys();
+      const { keys, newKeys, stop } = orderedAssignedKeys();
       const view = _routeMode ? _routeWorking : keys;
-      const hasSaved = !!loadRouteOrder();
 
       container.innerHTML = view.map((key, pos) => {
         const item = byKey[key];
@@ -3130,8 +3153,8 @@
         if (_routeMode) {
           const pi = _routePicked.indexOf(key);
           badge = pi >= 0 ? '<span class="route-badge">' + (pi + 1) + '</span>' : '<span class="route-badge empty">·</span>';
-        } else if (hasSaved) {
-          badge = '<span class="route-badge">' + (pos + 1) + '</span>';
+        } else if (stop[key]) {
+          badge = '<span class="route-badge">' + stop[key] + '</span>';
         }
         const isNew = !_routeMode && newKeys.has(key);
         const isOld = !_routeMode && isEarlierDay(handover);
@@ -3275,6 +3298,30 @@
       return d < new Date(now.getFullYear(), now.getMonth(), now.getDate());
     }
 
+    /** Driver's local calendar day, YYYY-MM-DD. */
+    function localDayStr(d = new Date()) {
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    /** Today's progress header: total = still assigned + finished today.
+     *  Finished today = this driver's confirmations with confirm_day == today
+     *  (two equality filters → no composite index, a handful of reads). */
+    async function renderDaySummary(remaining) {
+      const box = document.getElementById('day-summary');
+      if (!box || !_session || !_session.agent_id) return;
+      let done = [], delivered = 0;
+      try {
+        const snap = await getDocs(query(collection(db, 'delivery_confirm'),
+          where('agent_id', '==', _session.agent_id), where('confirm_day', '==', localDayStr()), limit(500)));
+        const assigned = new Set(_assignedItems.map(i => i.docKey));
+        done = snap.docs.filter(d => !assigned.has(d.id));   // a re-handed attempt still on the list counts once
+        delivered = done.filter(d => ['Delivered', 'Partially Delivered'].includes((d.data() || {}).status)).length;
+      } catch (e) { console.warn('[day summary]', e && e.code); }
+      document.getElementById('ds-total').textContent = String(remaining + done.length);
+      document.getElementById('ds-delivered').textContent = String(delivered);
+      document.getElementById('ds-left').textContent = String(remaining);
+      box.style.display = (remaining + done.length) ? '' : 'none';
+    }
+
     async function loadAssignedOrders() {
       const container = document.getElementById('assigned-orders-list');
       container.innerHTML = '<div class="empty-state" style="padding:24px 0;">جارٍ تحميل الطلبات...</div>';
@@ -3294,6 +3341,7 @@
         if (snap.empty) {
           _assignedItems = [];
           renderAssignedOrders();
+          renderDaySummary(0);
           return;
         }
 
@@ -3323,6 +3371,7 @@
         _assignedItems = items;
         _routeMode = false;
         renderAssignedOrders();
+        renderDaySummary(items.length);
 
       } catch(err) {
         console.error('[loadAssignedOrders]', err);
@@ -3515,7 +3564,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v3.0 (shipping method badge + full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v3.1 (day summary, route order kept across deliveries/midnight, shipping badge + full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 

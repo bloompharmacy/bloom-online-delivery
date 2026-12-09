@@ -118,6 +118,22 @@ export const shopifyWebhook = onRequest(
 
 async function handleCreate(db: Firestore, payload: Payload): Promise<void> {
   const orderId = String(payload.id);
+  const created = await createOrderWithStats(db, payload);
+  if (created) logger.info(`[shopifyWebhook] order created: ${orderId} (${payload.name})`, shippingLog(payload));
+  else logger.info(`[shopifyWebhook] duplicate create — order ${orderId} already exists, skipped`);
+}
+
+/** Shipping info for the log line (method title + how many shipping lines Shopify sent). No customer data. */
+function shippingLog(payload: Payload): Record<string, unknown> {
+  return {
+    shippingMethod: shippingMethodOf(payload),
+    shippingLines: Array.isArray(payload.shipping_lines) ? payload.shipping_lines.length : null,
+  };
+}
+
+/** Saves a new order doc and counts it in today's dailyStats, once. false = it already existed. */
+async function createOrderWithStats(db: Firestore, payload: Payload): Promise<boolean> {
+  const orderId = String(payload.id);
   const orderRef = db.collection("orders").doc(orderId);
   const today = getTodayStr();
   const statsRef = db.collection("dailyStats").doc(today);
@@ -153,9 +169,7 @@ async function handleCreate(db: Firestore, payload: Payload): Promise<void> {
     }
     return true;
   });
-
-  if (created) logger.info(`[shopifyWebhook] order created: ${orderId} (${payload.name})`);
-  else logger.info(`[shopifyWebhook] duplicate create — order ${orderId} already exists, skipped`);
+  return created;
 }
 
 // ── Handler: Update ────────────────────────────────────────────────────────
@@ -166,11 +180,12 @@ async function handleUpdate(db: Firestore, payload: Payload): Promise<void> {
   const snap = await orderRef.get();
 
   if (!snap.exists) {
-    // Missed the create webhook — create it now (same as the Vercel version:
-    // no dailyStats change on this path).
-    await orderRef.set(buildOrderDocument(payload));
-    logger.info(`[shopifyWebhook] created missing order ${orderId} (${payload.name}) from update webhook`);
-    return;
+    // Shopify often sends orders/updated about a second BEFORE orders/create.
+    // Create the order here and count it in dailyStats (the create that follows
+    // is then skipped as a duplicate, so it is counted exactly once).
+    const created = await createOrderWithStats(db, payload);
+    logger.info(`[shopifyWebhook] ${created ? "created missing order" : "order appeared meanwhile, kept"} ${orderId} (${payload.name}) from update webhook`, shippingLog(payload));
+    if (created) return;
   }
 
   const addr = payload.shipping_address || payload.billing_address || {};
@@ -199,7 +214,7 @@ async function handleUpdate(db: Firestore, payload: Payload): Promise<void> {
     "tags": payload.tags || "",
     "updatedAt": FieldValue.serverTimestamp(),
   });
-  logger.info(`[shopifyWebhook] order updated: ${orderId}`);
+  logger.info(`[shopifyWebhook] order updated: ${orderId}`, shippingLog(payload));
 }
 
 // ── Handler: Cancel ────────────────────────────────────────────────────────
