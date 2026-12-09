@@ -843,6 +843,164 @@ async function loadRules() {
     await ctx.close();
   }
 
+  // ---------------- DRIVER SETTLEMENT + DEFERRAL (PR 20) ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    const K = (id) => `${id}_${today}`;
+    await db.doc("agents/DRV3").set({agent_id: "DRV3", name: "Driver Three", store_id: "Online", status: "active", passcode: "7003", password: "7003", phone: "+20 100 000 0003"});
+    await db.doc("agent_secrets/DRV3").set({agent_id: "DRV3", store_id: "Online", password: "7003"});
+    await db.doc("agent_payout/stl-p1").set({agent_id: "DRV3", shipping_fee: 35, order_id: "260150002"});
+    const seedC = [
+      ["260150001", "Delivered", "Cash", 100, {}],
+      ["260150002", "Delivered", "Visa", 250, {}],
+      ["260150003", "Delivered", "InstaPay", 80, {}],
+      ["260150004", "Partially Delivered", "Partial Cash", 60, {}],
+      ["260150005", "Returned", "Cash", 0, {}],
+      ["260150006", "Delivered", "Cash", 40, {settlement_status: "settled", cash_settled: true}],
+      ["260150007", "Delivered", "Cash", 30, {cash_settled: true}],
+    ];
+    for (const [id, status, method, amt, extra] of seedC) {
+      await db.doc(`handover_log/${K(id)}`).set({order_id: id, store_id: "Online", agent_id: "DRV3", status, handover_ts: T, handover_by: "os.mgr", zone_name: "Z"});
+      await db.doc(`delivery_confirm/${K(id)}`).set({order_id: id, agent_id: "DRV3", store_id: "Online", status, payment_method: method,
+        amount_collected: amt, confirm_ts: T, handover_ref: K(id), ...extra});
+    }
+    const stlState = (p) => p.evaluate(() => ({
+      count: (document.getElementById("stl-count") || {}).textContent, total: (document.getElementById("stl-total") || {}).textContent,
+      cash: (document.getElementById("stl-cash") || {}).textContent,
+      rows: [...document.querySelectorAll("#stl-body .stl-row")].map((r) => r.dataset.key),
+      deferred: [...document.querySelectorAll("#stl-deferred .stl-row")].map((r) => r.dataset.key),
+      by: Object.fromEntries([...document.querySelectorAll("#stl-breakdown tr[data-method]")].map((tr) => [tr.dataset.method, tr.innerText.replace(/\s+/g, " ").trim()])),
+    }));
+    const loadDriver = async (p) => { await p.selectOption("#stl-agent", "DRV3"); await p.click("#btn-stl-load"); await waitFor(() => p.evaluate(() => !!document.getElementById("stl-summary") || /No unsettled/.test(document.getElementById("stl-body").innerText))); await p.waitForTimeout(300); };
+
+    // 1. Handover desk (staff): totals, breakdown, deferral request
+    const H = await newPage(browser);
+    await H.page.goto(ORIGIN + "handover.html");
+    await ready(H.page, "handover.html");
+    await H.page.fill("#username-input", "staff1"); await H.page.fill("#passcode-input", "3333");
+    await H.page.click("#unlock-btn");
+    ok(await waitFor(() => visible(H.page, "#main-app")), "settle: staff opens handover");
+    await H.page.click("#tab-settle-btn");
+    await waitFor(() => H.page.evaluate(() => [...document.querySelectorAll("#stl-agent option")].some((o) => o.value === "DRV3")));
+    await loadDriver(H.page);
+    let st = await stlState(H.page);
+    ok(st.rows.length === 5 && !st.rows.includes(K("260150005")) && !st.rows.includes(K("260150006")),
+      "settle: lists unsettled Delivered/Partially Delivered only (no returns, no desk-settled) " + JSON.stringify(st.rows));
+    ok(st.rows.includes(K("260150007")) && await H.page.evaluate((k) => /السائق علّمه/.test(document.querySelector(`.stl-row[data-key="${k}"]`).innerText), K("260150007")),
+      "settle: driver's own tick does not hide the order from the desk (shown as a hint)");
+    ok(st.count === "5" && st.total === "520.00 EGP" && st.cash === "190.00 EGP", "settle: default total = all unsettled (520 EGP, 190 cash) " + JSON.stringify([st.count, st.total, st.cash]));
+    ok(/^Cash · كاش 2 130\.00 EGP$/.test(st.by["Cash"] || "") && /1 250\.00 EGP$/.test(st.by["Visa"] || "") && /1 80\.00 EGP$/.test(st.by["InstaPay"] || "") && /1 60\.00 EGP$/.test(st.by["Partial Cash"] || ""),
+      "settle: payment-method breakdown (count + EGP) " + JSON.stringify(st.by));
+    await H.page.uncheck(`.stl-cb[data-key="${K("260150003")}"]`);
+    st = await stlState(H.page);
+    ok(st.count === "4" && st.total === "440.00 EGP", "settle: unticking an order updates the total");
+    await H.page.click(`button[data-act="defer"][data-key="${K("260150002")}"]`);
+    await H.page.fill(`input[data-note="${K("260150002")}"]`, "customer pays card slip tomorrow");
+    await H.page.click(`button[data-act="defer-send"][data-key="${K("260150002")}"]`);
+    ok(await waitFor(async () => ((await db.doc(`delivery_confirm/${K("260150002")}`).get()).data() || {}).deferral_status === "Pending"), "settle: deferral request saved as Pending");
+    const pd = (await db.doc(`delivery_confirm/${K("260150002")}`).get()).data();
+    ok(pd.deferral_note === "customer pays card slip tomorrow" && pd.deferral_requested_by === "staff1" && !!pd.deferral_requested_at && !pd.settlement_status && pd.status === "Delivered",
+      "settle: request stores note + requester, status stays Delivered");
+    ok(await waitFor(() => H.page.evaluate((k) => { const r = document.querySelector(`.stl-row[data-key="${k}"]`); return !!r && /بانتظار موافقة التأجيل/.test(r.innerText) && !r.querySelector(".stl-cb"); }, K("260150002"))),
+      "settle: pending badge, no checkbox while waiting for approval");
+    st = await stlState(H.page);
+    ok(st.total === "270.00 EGP", "settle: pending deferral leaves the total " + st.total);
+
+    // 2. Admin (manager) approves
+    const A = await newPage(browser);
+    await A.page.goto(ORIGIN + "admin.html");
+    await ready(A.page, "admin.html");
+    await A.page.fill("#login-username", "os.mgr"); await A.page.fill("#login-passcode", "2222");
+    await A.page.click("#btn-login");
+    ok(await waitFor(() => visible(A.page, "#dash-pending-deferrals")), "admin: deferral requests panel appears on the dashboard");
+    const adm = await A.page.evaluate(() => document.getElementById("dash-pending-df-body").innerText);
+    ok(/260150002/.test(adm) && /Driver Three/.test(adm) && /250\.00 EGP/.test(adm) && /card slip/.test(adm) && /staff1/.test(adm), "admin: panel row shows order, driver, amount, note, requester");
+    await A.page.click(`button[data-act="df-approve"][data-key="${K("260150002")}"]`);
+    ok(await waitFor(async () => ((await db.doc(`delivery_confirm/${K("260150002")}`).get()).data() || {}).deferral_status === "Approved"), "admin: approve saves Approved");
+    const ad = (await db.doc(`delivery_confirm/${K("260150002")}`).get()).data();
+    ok(ad.settlement_status === "deferred" && !!ad.deferred_since && ad.deferral_decided_by === "os.mgr" && ad.status === "Delivered", "admin: approval = settlement_status deferred + deferred_since; status stays Delivered");
+    ok((await db.doc(`handover_log/${K("260150002")}`).get()).data().status === "Delivered", "admin: handover_log untouched by approval");
+    ok(await waitFor(async () => !(await db.collection("audit_log").where("action", "==", "deferral_approve").get()).empty), "admin: approval written to the audit log");
+    ok(await waitFor(() => A.page.evaluate(() => getComputedStyle(document.getElementById("dash-pending-deferrals")).display === "none")), "admin: panel hides when nothing is pending");
+    ok(A.errors.length === 0, "admin: no page errors " + A.errors.join(" | "));
+    await A.ctx.close();
+
+    // 3. Two days later: deferred section with age badge, not in the default total
+    await db.doc(`delivery_confirm/${K("260150002")}`).update({deferred_since: admin.firestore.Timestamp.fromMillis(Date.now() - 2 * 86400000 - 60000)});
+    await loadDriver(H.page);
+    st = await stlState(H.page);
+    ok(st.deferred.length === 1 && st.deferred[0] === K("260150002"), "settle: approved deferral moves to its own section");
+    ok(await H.page.evaluate((k) => /مؤجل منذ 2 يوم/.test(document.querySelector(`.stl-row[data-key="${k}"]`).innerText), K("260150002")), "settle: age badge 'مؤجل منذ 2 يوم'");
+    ok(st.count === "4" && st.total === "270.00 EGP" && st.cash === "190.00 EGP", "settle: deferred order not in the default total " + JSON.stringify([st.count, st.total]));
+
+    // 4. Driver history: deferred badge instead of a settle checkbox
+    {
+      const D = await newPage(browser);
+      await D.page.goto(ORIGIN + "delivery.html");
+      await ready(D.page, "delivery.html");
+      await D.page.fill("#login-passcode", "7003");
+      await D.page.click("#btn-login");
+      await waitFor(() => visible(D.page, '.tab-btn[data-tab="history"]'));
+      await D.page.click('.tab-btn[data-tab="history"]');
+      await D.page.waitForTimeout(500);
+      await D.page.click("#btn-hist-search");
+      ok(await waitFor(() => D.page.evaluate(() => /مؤجل حسابه منذ 2 يوم/.test(document.body.innerText))), "driver: history shows 'مؤجل حسابه منذ 2 يوم'");
+      ok(!(await D.page.evaluate((k) => !!document.querySelector(`.settle-cb[data-key="${k}"]`), K("260150002"))) &&
+        await D.page.evaluate((k) => !!document.querySelector(`.settle-cb[data-key="${k}"]`), K("260150001")), "driver: no settle checkbox on the deferred order (still on due ones)");
+      ok(D.errors.length === 0, "driver: no page errors " + D.errors.join(" | "));
+      await D.ctx.close();
+    }
+
+    // 5. Settle today's due orders
+    await H.page.click("#btn-stl-settle");
+    const dueKeys = ["260150001", "260150003", "260150004", "260150007"].map(K);
+    ok(await waitFor(async () => (await Promise.all(dueKeys.map((k) => db.doc(`delivery_confirm/${k}`).get()))).every((d) => d.data().settlement_status === "settled")),
+      "settle: Mark settled sets settlement_status on every selected order");
+    const c1 = (await db.doc(`delivery_confirm/${K("260150001")}`).get()).data();
+    ok(c1.cash_settled === true && c1.settled_by === "staff1" && !!c1.settled_at && !!c1.settlement_id && c1.status === "Delivered", "settle: confirm carries settled_by/at + settlement_id, status unchanged");
+    const s1 = (await db.doc(`settlements/${c1.settlement_id}`).get()).data() || {};
+    ok(s1.agent_id === "DRV3" && s1.count === 4 && s1.total === 270 && s1.cash_due === 190 && s1.by_method.Cash.count === 2 && s1.settled_by === "staff1" && s1.order_keys.length === 4 && s1.deferred_included.length === 0,
+      "settle: settlements doc records the handover of money " + JSON.stringify({c: s1.count, t: s1.total, cash: s1.cash_due}));
+    ok(((await db.doc(`delivery_confirm/${K("260150002")}`).get()).data() || {}).settlement_status === "deferred", "settle: deferred order left out of today's settlement");
+    await waitFor(() => H.page.evaluate(() => document.querySelectorAll("#stl-body .stl-row").length === 1));
+    st = await stlState(H.page);
+    ok(st.rows.length === 1 && st.deferred.length === 1 && st.count === "0" && await H.page.evaluate(() => document.getElementById("btn-stl-settle").disabled),
+      "settle: after settling, only the deferred order remains (nothing selected)");
+
+    // 6. Driver brings the deferred money: tick it → total grows → settle clears it
+    await H.page.check(`.stl-cb[data-key="${K("260150002")}"]`);
+    st = await stlState(H.page);
+    ok(st.count === "1" && st.total === "250.00 EGP" && st.cash === "0.00 EGP", "settle: ticking a deferred order adds it to today's total " + st.total);
+    await H.page.click("#btn-stl-settle");
+    ok(await waitFor(async () => ((await db.doc(`delivery_confirm/${K("260150002")}`).get()).data() || {}).settlement_status === "settled"), "settle: deferred order settled");
+    const c2 = (await db.doc(`delivery_confirm/${K("260150002")}`).get()).data();
+    const s2 = (await db.doc(`settlements/${c2.settlement_id}`).get()).data() || {};
+    ok(s2.total === 250 && s2.deferred_included.length === 1 && s2.deferred_included[0] === K("260150002"), "settle: settlement doc marks the deferred order it included");
+    ok(c2.status === "Delivered" && (await db.doc(`handover_log/${K("260150002")}`).get()).data().status === "Delivered", "settle: delivery status stays Delivered throughout");
+    const pay = (await db.doc("agent_payout/stl-p1").get()).data();
+    ok(pay.shipping_fee === 35 && Object.keys(pay).length === 3, "settle: agent_payout (trip/shipping fee) untouched");
+    ok(await waitFor(() => H.page.evaluate(() => /No unsettled/.test(document.getElementById("stl-body").innerText))), "settle: driver fully settled → empty state");
+    ok(H.errors.length === 0, "settle: handover no page errors " + H.errors.join(" | "));
+    await H.ctx.close();
+
+    // 7. Driver sees desk-settled orders locked
+    {
+      const D = await newPage(browser);
+      await D.page.goto(ORIGIN + "delivery.html");
+      await ready(D.page, "delivery.html");
+      await D.page.fill("#login-passcode", "7003");
+      await D.page.click("#btn-login");
+      await waitFor(() => visible(D.page, '.tab-btn[data-tab="history"]'));
+      await D.page.click('.tab-btn[data-tab="history"]');
+      await D.page.waitForTimeout(500);
+      await D.page.click("#btn-hist-search");
+      ok(await waitFor(() => D.page.evaluate(() => document.querySelectorAll(".settle-locked").length >= 5)) &&
+        !(await D.page.evaluate(() => !!document.querySelector(".settle-cb"))), "driver: desk-settled orders show ✅ تم التحصيل with no checkbox");
+      await D.ctx.close();
+    }
+  }
+
   // ---------------- PASSCODE RESET (Step 6a) ----------------
   {
     const {ctx, page} = await newPage(browser);

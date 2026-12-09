@@ -2437,14 +2437,26 @@
           const isDelivered = d.status === 'Delivered';
           const isSettled   = d.cash_settled === true || d.settled === true
                               || d.settlement_status === 'settled';
-          const settleBlock = isDelivered ? `
+          // Handover desk owns settlement from v2.8: once the desk settled or
+          // a manager approved a deferral, the driver sees a locked badge.
+          const deskSettled = d.settlement_status === 'settled';
+          const isDeferred  = d.settlement_status === 'deferred' || d.deferral_status === 'Approved';
+          const deferDays   = (() => {
+            const t = d.deferred_since && d.deferred_since.toDate ? d.deferred_since.toDate() : null;
+            return t ? Math.max(0, Math.floor((Date.now() - t.getTime()) / 86400000)) : 0;
+          })();
+          const settleBlock = !isDelivered ? '' : deskSettled ? `
+                <div style="margin-top:8px;"><span class="settle-locked" style="display:inline-block;padding:3px 10px;border-radius:12px;background:#e6f4ea;color:#1e7e34;font-weight:600;font-size:12px;">✅ تم التحصيل</span></div>`
+            : (isDeferred && !deskSettled) ? `
+                <div style="margin-top:8px;"><span class="settle-deferred" style="display:inline-block;padding:3px 10px;border-radius:12px;background:#fff4e5;color:#b25e00;font-weight:600;font-size:12px;">⏸ مؤجل حسابه منذ ${deferDays} يوم</span></div>`
+            : `
                 <div style="display:flex;align-items:center;gap:8px;margin-top:8px;">
                   <label style="display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);">
                     <input type="checkbox" class="settle-cb" data-key="${escapeHtml(d.id)}" ${isSettled ? 'checked' : ''}>
                     تم تسوية العهدة
                   </label>
                   <button type="button" class="btn btn-outline btn-sm settle-save" data-key="${escapeHtml(d.id)}">حفظ</button>
-                </div>` : '';
+                </div>`;
 
 
           return `
@@ -3468,7 +3480,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.7 (payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.8 (deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 

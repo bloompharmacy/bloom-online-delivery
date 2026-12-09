@@ -66,10 +66,31 @@ service cloud.firestore {
       allow list: if isStaff()
                   || (isAgent() && resource.data.agent_id == myAgentId());
       allow create: if isAgent() && request.resource.data.agent_id == myAgentId();
+      // Settlement (handover desk = staff): may settle money and REQUEST a
+      // deferral, never approve one (approval is manager-only, admin app).
+      // Drivers may only flip their own cash_settled tick, and only while
+      // the desk has not settled/deferred the order yet.
       allow update: if isManager()
+                    || (isStaff()
+                        && changesOnly(['settlement_status', 'cash_settled', 'settled_at', 'settled_by',
+                                        'settlement_id', 'deferral_status', 'deferral_note',
+                                        'deferral_requested_by', 'deferral_requested_at', 'last_updated'])
+                        && (request.resource.data.get('settlement_status', null) == resource.data.get('settlement_status', null)
+                            || request.resource.data.settlement_status == 'settled')
+                        && (request.resource.data.get('deferral_status', null) == resource.data.get('deferral_status', null)
+                            || (request.resource.data.deferral_status == 'Pending'
+                                && resource.data.get('deferral_status', null) in [null, 'Rejected'])))
                     || (isAgent() && resource.data.agent_id == myAgentId()
+                        && resource.data.get('settlement_status', null) == null
                         && changesOnly(['cash_settled', 'last_updated']));
       allow delete: if false;
+    }
+
+    // One doc per money handover at the desk (handover.html Settlement tab).
+    match /settlements/{id} {
+      allow read:   if isStaff();
+      allow create: if isStaff() && request.resource.data.settled_by is string;
+      allow update, delete: if false;
     }
 
     match /transfers/{id} {
