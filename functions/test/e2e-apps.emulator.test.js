@@ -131,6 +131,9 @@ const fakeGemini = http.createServer((req, res) => {
     let addr = "";
     try { const t = JSON.parse(body).contents[0].parts[0].text; addr = t.slice(t.lastIndexOf("Address:") + 8).trim(); } catch (_) {}
     geminiCalls.push({url: req.url, key: req.headers["x-goog-api-key"], addr});
+    if (/Fail Road/.test(addr) && geminiCalls.filter((c) => /Fail Road/.test(c.addr)).length === 1) {   // first call fails
+      res.writeHead(500, {"Content-Type": "application/json"}); res.end("{}"); return;
+    }
     const arabic = /5th Settlement/i.test(addr) ? "عمارة 12، الدور 3، شقة 7، التجمع الخامس، القاهرة الجديدة" : "عنوان مترجم";
     res.writeHead(200, {"Content-Type": "application/json"});
     res.end(JSON.stringify({candidates: [{content: {parts: [{text: arabic}]}}]}));
@@ -711,6 +714,9 @@ async function loadRules() {
     await mk("260160001", EN);
     await mk("260160002", "عمارة ٥ شارع النصر المعادي");
     await mk("260160003", "bldg 12,  fl 3, apt 7 , 90th st, 5th settlement, new cairo");   // same address, other spacing/case
+    await mk("260160004", "عمارة 5B شقة 12A، شارع 9، المعادي");          // Arabic + unit codes → no button
+    await mk("260160005", "Villa 12, شارع التسعين، التجمع الخامس");      // mixed → button
+    await mk("260160006", "7 Fail Road, Maadi");                         // first Gemini call fails
     // Unauthenticated callers are refused before any Gemini call
     const anonRes = await fetch(`http://127.0.0.1:5001/${PROJECT}/europe-west1/translateAddress`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({data: {address: EN}})});
     ok(anonRes.status !== 200 && geminiCalls.length === 0, "translate: refused without a signed-in app user");
@@ -721,7 +727,9 @@ async function loadRules() {
     await page.fill("#login-passcode", "7004");
     await page.click("#btn-login");
     const card = (id) => `.order-assign-card[data-key^="${id}"]`;
-    ok(await waitFor(async () => (await page.$$("#assigned-orders-list .order-assign-card")).length === 3), "translate: driver sees 3 orders");
+    ok(await waitFor(async () => (await page.$$("#assigned-orders-list .order-assign-card")).length === 6), "translate: driver sees 6 orders");
+    ok(!(await page.$(card("260160004") + ' [data-act="tr"]')), "translate: no button on Arabic + unit codes (5B, 12A)");
+    ok(!!(await page.$(card("260160005") + ' [data-act="tr"]')), "translate: button on a mixed English/Arabic address");
     ok(!!(await page.$(card("260160001") + ' [data-act="tr"]')), "translate: button on an English address");
     ok(!(await page.$(card("260160002") + ' [data-act="tr"]')), "translate: no button on an Arabic-only address");
     await page.click(card("260160001") + ' [data-act="tr"]');
@@ -743,6 +751,14 @@ async function loadRules() {
     await page.click(card("260160002") + ' [data-act="open"]');
     ok(await waitFor(async () => !(await visible(page, "#os-tr-btn")) && !(await visible(page, "#os-tr-out"))), "translate: no Translate in details for an Arabic address");
     ok((await db.collection("translate_quota").get()).size === 1, "translate: per-driver daily quota counted");
+    // Failure → friendly Arabic toast + retry button; retry succeeds
+    await page.click("#btn-back-to-list");
+    await page.click(card("260160006") + ' [data-act="tr"]');
+    ok(await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".toast")].some((t) => t.textContent.includes("تعذّرت الترجمة الآن")))), "translate: failure shows a friendly Arabic message");
+    ok(await page.evaluate(() => ![...document.querySelectorAll(".toast")].some((t) => /error|internal|unavailable|functions\//i.test(t.textContent))), "translate: no raw error text shown");
+    ok(await waitFor(() => page.evaluate((c) => { const b = document.querySelector(c + ' [data-act="tr"]'); return !!b && !b.disabled && b.textContent.includes("إعادة الترجمة"); }, card("260160006"))), "translate: button becomes a retry");
+    await page.click(card("260160006") + ' [data-act="tr"]');
+    ok(await waitFor(() => page.evaluate((c) => !!document.querySelector(c + " .tr-out"), card("260160006"))), "translate: retry succeeds and shows the Arabic");
     ok(errors.length === 0, "translate: no page errors " + errors.join(" | "));
     await ctx.close();
   }

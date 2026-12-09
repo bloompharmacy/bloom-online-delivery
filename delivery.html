@@ -2959,8 +2959,30 @@
           callable. Shown only for addresses with Latin letters; the English
           always stays; the Arabic is added underneath. ── */
     const _trCache = {};   // address text → Arabic (this session; the server caches permanently)
+    const _trFailed = new Set();   // addresses whose last attempt failed → button reads "retry"
+    /** Show Translate only when the address has real English/Latin words.
+     *  Arabic-only addresses — including digits, punctuation and unit codes
+     *  stuck to numbers like "5B", "B12", "12A" — don't need it; English or
+     *  mixed addresses (e.g. "Villa 12, شارع التسعين") do. */
     function needsTranslation(addr) {
-      return typeof addr === 'string' && addr !== '—' && /[A-Za-z]/.test(addr);
+      if (typeof addr !== 'string' || addr === '—') return false;
+      const stripped = addr
+        .replace(/[0-9\u0660-\u0669\u06F0-\u06F9]+[A-Za-z]{1,2}\b/g, ' ')   // 5B, ١٢A
+        .replace(/\b[A-Za-z]{1,2}[0-9\u0660-\u0669\u06F0-\u06F9]+/g, ' ');  // B12
+      const latin = (stripped.match(/[A-Za-z]/g) || []).length;
+      return latin >= 3 || /[A-Za-z]{2,}/.test(stripped) && !/[\u0600-\u06FF]/.test(stripped);
+    }
+    function trBtnLabel(addr) { return _trFailed.has(addr) ? '↻ إعادة الترجمة' : '🌐 ترجمة'; }
+    /** Friendly Arabic message for a failed translation (never a raw error). */
+    function trErrorMessage(err) {
+      const code = String((err && err.code) || '').replace(/^functions\//, '');
+      if (code === 'resource-exhausted') return 'تم الوصول للحد اليومي للترجمة — العنوان الأصلي كما هو';
+      if (code === 'permission-denied' || code === 'unauthenticated') return 'انتهت الجلسة — سجّل الدخول من جديد ثم جرّب الترجمة';
+      if (code === 'invalid-argument') return 'لا يوجد نص إنجليزي يحتاج ترجمة في هذا العنوان';
+      if (!navigator.onLine || code === 'unavailable' && /network|offline|fetch/i.test((err && err.message) || ''))
+        return 'لا يوجد اتصال بالإنترنت — حاول الترجمة مرة أخرى';
+      if (code === 'deadline-exceeded') return 'الترجمة استغرقت وقتاً طويلاً — اضغط إعادة الترجمة';
+      return 'تعذّرت الترجمة الآن — اضغط إعادة الترجمة للمحاولة مرة أخرى';
     }
     function trOutHtml(arabic) {
       return '<div class="tr-out" dir="rtl"><small>ترجمة تلقائية — راجع العنوان الأصلي</small>' + escapeHtml(arabic) + '</div>';
@@ -2969,17 +2991,17 @@
       if (_trCache[addr]) return _trCache[addr];
       if (btn) { btn.disabled = true; btn.textContent = '… جارٍ الترجمة'; }
       try {
-        const res = await httpsCallable(functions, 'translateAddress')({ address: addr });
+        const res = await httpsCallable(functions, 'translateAddress', { timeout: 25000 })({ address: addr });
         const arabic = res && res.data && res.data.arabic;
         if (!arabic) throw new Error('empty');
         _trCache[addr] = arabic;
+        _trFailed.delete(addr);
         return arabic;
       } catch (err) {
-        const code = (err && err.code) || '';
-        showToast(code === 'functions/resource-exhausted'
-          ? 'تم الوصول للحد اليومي للترجمة'
-          : 'تعذّرت الترجمة — العنوان الأصلي كما هو', 'warning');
-        if (btn) { btn.disabled = false; btn.textContent = '🌐 ترجمة'; }
+        console.warn('[translateAddress] failed:', (err && err.code) || err);
+        _trFailed.add(addr);
+        showToast(trErrorMessage(err), 'warning', 4500);
+        if (btn) { btn.disabled = false; btn.textContent = trBtnLabel(addr); }
         return null;
       }
     }
@@ -3043,7 +3065,7 @@
             '<div>📞 <span dir="ltr">' + escapeHtml(m.phone) + '</span>' + waBtn + '</div>' +
             '<div>📍 <span dir="auto">' + escapeHtml(m.address) + '</span>' +
               ((!_routeMode && needsTranslation(m.address) && !_trCache[m.address])
-                ? '<button type="button" class="tr-btn" data-act="tr" data-key="' + escapeHtml(key) + '">🌐 ترجمة</button>' : '') +
+                ? '<button type="button" class="tr-btn" data-act="tr" data-key="' + escapeHtml(key) + '">' + trBtnLabel(m.address) + '</button>' : '') +
             '</div>' +
             (_trCache[m.address] ? trOutHtml(_trCache[m.address]) : '') +
             (_routeMode ? '' :
@@ -3128,7 +3150,7 @@
       out.innerHTML = ar ? trOutHtml(ar).replace(/^<div class="tr-out" dir="rtl">|<\/div>$/g, '') : '';
       out.style.display = ar ? '' : 'none';
       btn.style.display = (!ar && needsTranslation(_currentAddr)) ? '' : 'none';
-      btn.disabled = false; btn.textContent = '🌐 ترجمة';
+      btn.disabled = false; btn.textContent = trBtnLabel(_currentAddr);
     }
 
     /** Fill the WhatsApp quick button + AR/EN templates in the order details. */
@@ -3395,7 +3417,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.3 (route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.4 (route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 
