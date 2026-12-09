@@ -1207,7 +1207,7 @@
     import { initializeApp }
       from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
     import {
-      getFirestore, doc, getDoc, getDocs, collection, query, where, limit,
+      getFirestore, doc, getDoc, getDocs, collection, query, where, limit, startAfter,
       setDoc, updateDoc, addDoc, runTransaction, writeBatch, serverTimestamp,
       enableIndexedDbPersistence, onSnapshot
     } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -1257,6 +1257,23 @@
     const auth = (app === _defaultApp) ? _defAuth : _drvAuth;
     console.log('[Bloom Delivery] auth app:', app.name);
     const functions = getFunctions(app, 'europe-west1'); // A2: region MUST match the deployed login callable
+    // Reads EVERY doc matching the filters, 500 at a time. A plain limit(N) with
+    // no ordering returns an arbitrary N once a driver's history grows past N,
+    // which silently drops recent orders from totals. maxPages is a safety stop.
+    async function fetchAllDocs(coll, constraints, pageSize = 500, maxPages = 40) {
+      const out = []; let last = null;
+      for (let i = 0; i < maxPages; i++) {
+        const parts = [collection(db, coll), ...constraints];
+        if (last) parts.push(startAfter(last));
+        parts.push(limit(pageSize));
+        const snap = await getDocs(query(...parts));
+        out.push(...snap.docs);
+        if (snap.size < pageSize) return out;
+        last = snap.docs[snap.docs.length - 1];
+      }
+      console.warn('[fetchAllDocs] stopped at', out.length, 'docs in', coll);
+      return out;
+    }
 
     // SESSION 10 P0-4 — OFFLINE PERSISTENCE
     // Enable IndexedDB-backed offline persistence. Drivers in low-signal zones
@@ -2378,14 +2395,10 @@
           return;
         }
 
-        // Fetch confirmations for this agent (no composite index, hence no orderBy)
-        const q = query(
-          collection(db, 'delivery_confirm'),
-          where('agent_id', '==', _session.agent_id),
-          limit(500)
-        );
-        const snap = await getDocs(q);
-        let data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        // Fetch confirmations for this agent (no composite index, hence no
+        // orderBy). Paged so a driver past 500 lifetime orders still sees today.
+        const allDocs = await fetchAllDocs('delivery_confirm', [where('agent_id', '==', _session.agent_id)]);
+        let data = allDocs.map(d => ({ id: d.id, ...d.data() }));
 
         // Date filter (client-side, local-day boundaries)
         data = data.filter(d => {
@@ -3480,7 +3493,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.8 (deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.9 (full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 

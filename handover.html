@@ -397,9 +397,9 @@
 
 <script type="module">
 // Build verification — confirms which deploy is live in browser console
-console.log('[Bloom Handover] Build: 2026-12-09 — v3.3 (settlement payment-method override, settlement + deferral, continuous scanning)');
+console.log('[Bloom Handover] Build: 2026-12-09 — v3.4 (settlement reads full driver history, payment-method override, deferral)');
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, runTransaction, setDoc, updateDoc, writeBatch, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, startAfter, runTransaction, setDoc, updateDoc, writeBatch, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getAuth, signInAnonymously, signOut, onAuthStateChanged,
   signInWithCustomToken, sendSignInLinkToEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
@@ -1646,6 +1646,23 @@ function daysSince(ts) {
 // (cash_settled alone) is shown as a hint but never hides an order from here,
 // so a driver can't clear money they still hold.
 function stlIsSettled(c) { return c.settlement_status === 'settled' || c.settled === true; }
+// Reads EVERY doc matching the filters, 500 at a time. A plain limit(N) with
+// no ordering returns an arbitrary N once a driver's history grows past N,
+// which silently drops recent orders from totals. maxPages is a safety stop.
+async function fetchAllDocs(coll, constraints, pageSize = 500, maxPages = 40) {
+  const out = []; let last = null;
+  for (let i = 0; i < maxPages; i++) {
+    const parts = [collection(db, coll), ...constraints];
+    if (last) parts.push(startAfter(last));
+    parts.push(limit(pageSize));
+    const snap = await getDocs(query(...parts));
+    out.push(...snap.docs);
+    if (snap.size < pageSize) return out;
+    last = snap.docs[snap.docs.length - 1];
+  }
+  console.warn('[fetchAllDocs] stopped at', out.length, 'docs in', coll);
+  return out;
+}
 function stlMoney(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' EGP'; }
 
 async function loadSettlement() {
@@ -1657,10 +1674,10 @@ async function loadSettlement() {
   const to   = document.getElementById('stl-to').value;
   body.innerHTML = '<div class="empty-state">Loading…</div>';
   try {
-    const snap = await getDocs(query(collection(db, 'delivery_confirm'),
-      where('agent_id', '==', agent), where('status', 'in', STL_STATUSES), limit(1000)));
+    const docs = await fetchAllDocs('delivery_confirm',
+      [where('agent_id', '==', agent), where('status', 'in', STL_STATUSES)]);
     const rows = [];
-    snap.docs.forEach(d => {
+    docs.forEach(d => {
       const c = d.data() || {};
       if (stlIsSettled(c)) return;
       const ts = c.confirm_ts && c.confirm_ts.toDate ? c.confirm_ts.toDate() : null;

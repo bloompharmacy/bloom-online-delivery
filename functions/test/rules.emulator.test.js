@@ -142,6 +142,10 @@ async function client(uid, claims) {
   await allowed(getDoc(doc(drv.db, `delivery_confirm/${K1}`)), "driver checks a not-yet-confirmed order");
   await allowed(setDoc(doc(drv.db, `delivery_confirm/${K1}`), {order_id: "260100001", agent_id: "DRV1", status: "Returned", return_approval_status: "Pending"}), "driver confirms own order");
   await denied(setDoc(doc(drv.db, `delivery_confirm/X_2026-12-09`), {agent_id: "DRV2"}), "driver confirms as another driver");
+  await denied(setDoc(doc(drv.db, "delivery_confirm/260100021_2026-12-09"), {order_id: "260100021", agent_id: "DRV1", status: "Delivered", settlement_status: "settled"}), "driver creates a confirm pre-marked settled");
+  await denied(setDoc(doc(drv.db, "delivery_confirm/260100022_2026-12-09"), {order_id: "260100022", agent_id: "DRV1", status: "Delivered", deferral_status: "Approved", settlement_status: "deferred"}), "driver creates a confirm pre-approved as deferred");
+  await denied(setDoc(doc(drv.db, "delivery_confirm/260100023_2026-12-09"), {order_id: "260100023", agent_id: "DRV1", status: "Returned", return_approval_status: "Approved", fee_finalized: true}), "driver creates a pre-approved return");
+  await denied(setDoc(doc(drv.db, "delivery_confirm/260100024_2026-12-09"), {order_id: "260100024", agent_id: "DRV1", status: "Delivered", settledPaymentMethod: "Visa"}), "driver creates a confirm with a settled payment method");
   await denied(getDoc(doc(drv.db, `delivery_confirm/${K2}`)), "driver reads another driver's confirmation");
   await allowed(getDocs(query(collection(drv.db, "delivery_confirm"), where("agent_id", "==", "DRV1"))), "driver lists own history");
   await allowed(updateDoc(doc(drv.db, `delivery_confirm/${K1}`), {cash_settled: true, last_updated: NOW}), "driver saves cash settlement");
