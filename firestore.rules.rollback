@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ROLLBACK COPY of the rules that were live before Step 7 (2026-12-09).
+    // To roll back: Firebase Console → Firestore Database → Rules → paste this → Publish.
+    match /{document=**} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}
