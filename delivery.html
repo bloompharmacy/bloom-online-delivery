@@ -780,6 +780,7 @@
       font-weight:700;font-size:14px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px; }
     .route-badge.empty { background:var(--surface-2, #f3f4f6);color:var(--muted);border:1px dashed var(--border); }
     .route-new { font-size:11px;font-weight:700;color:var(--info);background:var(--info-bg);border-radius:8px;padding:1px 8px; }
+    .route-old { font-size:11px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:8px;padding:1px 8px; }
     .order-assign-card.picked { border-color:var(--bloom) !important;box-shadow:0 0 0 2px var(--bloom-light); }
     .reorder-on .order-assign-card { cursor:pointer;user-select:none; }
     .route-nudge { display:flex;gap:6px; }
@@ -1293,7 +1294,8 @@
       'Returned':            'مرتجع',
       'No Answer':           'لا يرد',
       'Postponed':           'مؤجل',
-      'Transfer':            'تحويل'
+      'Transfer':            'تحويل',
+      'Reassigned':          'حُوِّل لمندوب آخر'
     };
 
     // Statuses that require payment fields
@@ -1306,7 +1308,8 @@
       'Returned':            'returned',
       'No Answer':           'noanswer',
       'Postponed':           'postponed',
-      'Transfer':            'transfer'
+      'Transfer':            'transfer',
+      'Reassigned':          'postponed'
     };
 
     // Zone meta — same logic as handover.html. Doc IDs are zone_X_store_YY,
@@ -2133,6 +2136,8 @@
 
         const h = handoverSnap.data();
         if (h.agent_id !== _session.agent_id) throw new Error('NOT_YOUR_ORDER');
+        // Handover moved this order to another driver (earlier-day carry-over).
+        if (h.status === 'Reassigned') throw new Error('NOT_YOUR_ORDER');
 
         // Compute duration + SLA based on server-stored handover_ts vs now
         let handoverTs = new Date();
@@ -3015,6 +3020,7 @@
           badge = '<span class="route-badge">' + (pos + 1) + '</span>';
         }
         const isNew = !_routeMode && newKeys.has(key);
+        const isOld = !_routeMode && isEarlierDay(handover);
         const picked = _routeMode && _routePicked.includes(key);
         const nudge = _routeMode
           ? '<div class="route-nudge"><button type="button" data-act="up" data-key="' + escapeHtml(key) + '"' + (pos === 0 ? ' disabled' : '') + ' aria-label="up">▲</button>' +
@@ -3028,6 +3034,7 @@
             '<span style="display:flex;align-items:center;gap:8px;">' + badge +
               '<span style="font-weight:700;font-size:15px;font-family:monospace;">#' + escapeHtml(handover.order_id || '—') + '</span>' +
               (isNew ? '<span class="route-new">جديد</span>' : '') +
+              (isOld ? '<span class="route-old">من يوم سابق</span>' : '') +
             '</span>' +
             (_routeMode ? nudge : '<span style="font-size:12px;color:var(--muted);">' + escapeHtml(zoneName) + '</span>') +
           '</div>' +
@@ -3141,6 +3148,16 @@
       });
       box.querySelectorAll('#wa-lang [data-lang]').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
       box.style.display = '';
+    }
+
+    /** True when this handover entry was made before today (Cairo / device day).
+     *  Such an order is still open: the driver should deliver it or mark it مؤجل. */
+    function isEarlierDay(handover) {
+      const ts = handover && handover.handover_ts;
+      const d = ts && ts.toDate ? ts.toDate() : null;
+      if (!d) return false;
+      const now = new Date();
+      return d < new Date(now.getFullYear(), now.getMonth(), now.getDate());
     }
 
     async function loadAssignedOrders() {
@@ -3378,7 +3395,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.2 (route ordering + customer WhatsApp + address translation)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.3 (route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 

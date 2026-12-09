@@ -134,6 +134,9 @@ async function client(uid, claims) {
   await allowed(updateDoc(doc(drv.db, `handover_log/${K1}`), {status: "Delivered", last_updated: NOW}), "driver sets status on own handover");
   await denied(updateDoc(doc(drv.db, `handover_log/${K2}`), {status: "Delivered"}), "driver updates another driver's handover");
   await denied(updateDoc(doc(drv.db, `handover_log/${K1}`), {agent_id: "DRV2"}), "driver reassigns a handover");
+  await adb.doc("handover_log/260100009_2026-12-01").set({order_id: "260100009", agent_id: "DRV1", store_id: "Online", status: "Handed Over", handover_ts: T});
+  await allowed(updateDoc(doc(staff.db, "handover_log/260100009_2026-12-01"), {status: "Reassigned", reassigned_to: "DRV2", reassigned_by: "staff1", reassigned_at: NOW, reassigned_key: "260100009_2026-12-09", last_updated: NOW}), "staff marks an earlier-day entry Reassigned");
+  await denied(updateDoc(doc(drv.db, "handover_log/260100009_2026-12-01"), {status: "Delivered", last_updated: NOW}), "old driver can't confirm a Reassigned entry");
 
   // Delivery confirmations
   await allowed(getDoc(doc(drv.db, `delivery_confirm/${K1}`)), "driver checks a not-yet-confirmed order");

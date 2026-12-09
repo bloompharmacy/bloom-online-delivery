@@ -208,6 +208,7 @@
     .b-returned { background:var(--error-bg); color:#991b1b; }
     .b-noanswer { background:#ffedd5; color:#9a3412; }
     .b-postponed { background:var(--purple-bg); color:#5b21b6; }
+    .b-reassigned { background:#fef3c7; color:#92400e; }
     .b-voided { background:#f3f4f6; color:var(--muted); }
     .b-ontime { background:var(--success-bg); color:#065f46; }
     .b-delayed { background:var(--warning-bg); color:#78350f; }
@@ -373,7 +374,7 @@
              style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
       <button class="btn-login" id="btn-send-reset" style="margin-top:6px">Email me a reset link</button>
     </div>
-    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.0 (Online parity)</span></div>
+    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.1 (Online parity + Reassigned)</span></div>
   </div>
 </div>
 
@@ -525,6 +526,7 @@
                 <option value="Returned">Returned</option>
                 <option value="No Answer">No Answer</option>
                 <option value="Postponed">Postponed</option>
+                <option value="Reassigned">Reassigned</option>
                 <option value="Voided">Voided</option>
               </select>
             </div>
@@ -1132,7 +1134,7 @@
        the row is de-duplicated under "Pending Approval" only.
      - super_admin sees everything across the system.
    =========================================================== */
-console.log('[Bloom Admin] Build: 2026-12-09 — v2.0 (Online parity: username + passcode, hash routing, return approval, Orders cards, analytics)');
+console.log('[Bloom Admin] Build: 2026-12-09 — v2.1 (Online parity + Reassigned status)');
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, signOut,
@@ -1262,6 +1264,7 @@ function formatEGP(n) {
   return Number(n).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' EGP';
 }
 function getStatusBadge(status, isVoided=false) {
+  if (status === 'Reassigned') return `<span class="badge b-reassigned">Reassigned</span>`;
   if (isVoided) return `<span class="badge b-voided">Voided</span>`;
   const map = {
     'Handed Over':         'b-handed',
@@ -2262,7 +2265,14 @@ async function fetchOrders(fromDate, toDate, forceRefresh = false, explicitBranc
       handover_by:      h.handover_by || '',
       handover_ts:      h.handover_ts || null,
       status:           h.status || 'Handed Over',
-      isVoided:         !!h.isVoided,
+      // A 'Reassigned' entry (Handover moved the order to another driver on a
+      // later day) is NOT a live order: it is excluded from every count and
+      // from revenue exactly like a voided row, and can't be voided/reopened.
+      isVoided:         !!h.isVoided || h.status === 'Reassigned',
+      isReassigned:     h.status === 'Reassigned',
+      reassigned_to:    h.reassigned_to || '',
+      reassigned_by:    h.reassigned_by || '',
+      reassigned_at:    h.reassigned_at || null,
       voidedAt:         h.voidedAt || null,
       voidedBy:         h.voidedBy || '',
       voidReason:       h.voidReason || '',
@@ -2513,7 +2523,7 @@ function renderDashboardRecent(rows) {
   }
   const top = rows.slice(0, 20);
   tbody.innerHTML = top.map(r => {
-    const canVoid = !r.isVoided && (
+    const canVoid = !r.isVoided && !r.isReassigned && (
       session.role === 'super_admin' ||
       (session.role === 'store_admin' && r.store_id === session.store_id)
     );
@@ -2633,7 +2643,8 @@ function setupDashboardLive() {
           zone_name: zone ? zone.name : (h.zone_id || '—'),
           agent_name: _agentsMap[h.agent_id]?.name || h.agent_id || '—',
           status: h.status,
-          isVoided: !!h.isVoided,
+          isVoided: !!h.isVoided || h.status === 'Reassigned',
+          isReassigned: h.status === 'Reassigned',
           handover_ts: h.handover_ts,
           shipping_fee: 0,
           duration_minutes: null
@@ -2772,8 +2783,9 @@ async function runOrdersSearch() {
       if (fZone && r.zone_id !== fZone) return false;
       if (fDriver && r.agent_id !== fDriver) return false;
       if (fStatus) {
-        if (fStatus === 'Voided' && !r.isVoided) return false;
-        if (fStatus !== 'Voided' && (r.isVoided || r.status !== fStatus)) return false;
+        if (fStatus === 'Voided' && (!r.isVoided || r.isReassigned)) return false;
+        if (fStatus === 'Reassigned' && !r.isReassigned) return false;
+        if (fStatus !== 'Voided' && fStatus !== 'Reassigned' && (r.isVoided || r.status !== fStatus)) return false;
       }
       if (fSLA) {
         if (fSLA === 'On Time'  && r.sla_status !== 'On Time')  return false;
@@ -2864,7 +2876,7 @@ function renderOrdersTable() {
     tbody.innerHTML = '<tr><td colspan="14" class="empty-state"><span class="ico">📋</span>No orders match the filters</td></tr>';
   } else {
     tbody.innerHTML = slice.map(r => {
-      const canVoid = (session.role === 'super_admin') || (session.role === 'store_admin' && r.store_id === session.store_id);
+      const canVoid = !r.isReassigned && ((session.role === 'super_admin') || (session.role === 'store_admin' && r.store_id === session.store_id));
       const actionBtn = r.isVoided
         ? (canVoid ? `<button class="btn btn-outline btn-sm" data-act="reopen" data-key="${escapeHtml(r.docKey)}">↺ Reopen</button>` : '')
         : (canVoid ? `<button class="btn btn-danger btn-sm" data-act="void" data-key="${escapeHtml(r.docKey)}">✕ Void</button>` : '');
@@ -2952,13 +2964,17 @@ function openOrderDetails(docKey) {
     </div>
     ${r.notes ? `<div class="detail-block"><div class="dt">Handover Notes</div><div class="dd">${escapeHtml(r.notes)}</div></div>` : ''}
     ${r.confirm_notes ? `<div class="detail-block"><div class="dt">Confirm Notes</div><div class="dd">${escapeHtml(r.confirm_notes)}</div></div>` : ''}
-    ${r.isVoided ? `<div class="detail-block void-block">
+    ${r.isReassigned ? `<div class="detail-block">
+      <div class="dt">↪ Reassigned</div>
+      <div class="dd">To: ${escapeHtml(_agentsMap[r.reassigned_to]?.name || r.reassigned_to || '—')} · By: ${escapeHtml(r.reassigned_by||'—')} · ${formatTs(r.reassigned_at)}</div>
+    </div>` : ''}
+    ${r.isVoided && !r.isReassigned ? `<div class="detail-block void-block">
       <div class="dt">⚠ Voided Record</div>
       <div class="dd">By: ${escapeHtml(r.voidedBy||'—')} · ${formatTs(r.voidedAt)}</div>
       ${r.voidReason ? `<div class="dd">Reason: ${escapeHtml(r.voidReason)}</div>` : ''}
     </div>` : ''}
   `;
-  const canVoid = (session.role === 'super_admin') || (session.role === 'store_admin' && r.store_id === session.store_id);
+  const canVoid = !r.isReassigned && ((session.role === 'super_admin') || (session.role === 'store_admin' && r.store_id === session.store_id));
   foot.innerHTML = `
     <button class="btn btn-outline btn-sm" data-close="modal-order">Close</button>
     ${canVoid ? (r.isVoided
@@ -4184,7 +4200,7 @@ function exportOrdersXLSX() {
   if (_ordersFiltered.length === 0) { showToast('No data to export', 'warning'); return; }
   const headers = ['Order ID','Branch','Zone','Driver','Status','Voided','Handover','Confirm','Duration (min)','SLA','Shipping Fee','Payment','Amount Collected','Receipt #','Handover Notes','Confirm Notes'];
   const rows = _ordersFiltered.map(r => [
-    r.order_id, r.store_name, r.zone_name, r.agent_name, r.status, r.isVoided?'YES':'',
+    r.order_id, r.store_name, r.zone_name, r.agent_name, r.status, (r.isVoided && !r.isReassigned)?'YES':'',
     r.handover_ts ? formatTs(r.handover_ts) : '',
     r.confirm_ts  ? formatTs(r.confirm_ts)  : '',
     r.duration_minutes ?? '', r.sla_status || '',
@@ -4200,7 +4216,7 @@ function exportOrdersCSV() {
   if (_ordersFiltered.length === 0) { showToast('No data to export', 'warning'); return; }
   const headers = ['Order ID','Branch','Zone','Driver','Status','Voided','Handover','Confirm','Duration (min)','SLA','Shipping Fee','Payment','Amount Collected','Receipt #','Handover Notes','Confirm Notes'];
   const rows = _ordersFiltered.map(r => [
-    r.order_id, r.store_name, r.zone_name, r.agent_name, r.status, r.isVoided?'YES':'',
+    r.order_id, r.store_name, r.zone_name, r.agent_name, r.status, (r.isVoided && !r.isReassigned)?'YES':'',
     r.handover_ts ? formatTs(r.handover_ts) : '',
     r.confirm_ts  ? formatTs(r.confirm_ts)  : '',
     r.duration_minutes ?? '', r.sla_status || '',

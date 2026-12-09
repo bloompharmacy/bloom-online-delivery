@@ -178,11 +178,16 @@ async function loadRules() {
     ok(claims.role === "staff" && claims.passcode === "u_staff", "handover: token carries the minted claims");
     ok(!(await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return m.getAuth().currentUser.isAnonymous; })), "handover: signed in as the user's own Auth identity (not anonymous)");
 
+    // Earlier-day carry-over: 260136718 is still "Handed Over" to DRV2 from 2 days ago
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().split("T")[0];
+    await db.doc(`handover_log/260136718_${twoDaysAgo}`).set({order_id: "260136718", store_id: "Online", agent_id: "DRV2", zone_name: "Line 1",
+      status: "Handed Over", handover_ts: admin.firestore.Timestamp.fromMillis(Date.now() - 2 * 86400000)});
     // Shopify scan → handover path
     await page.fill("#order-id-input", "260136718");
     await page.selectOption("#zone-select", {index: 1});
     await page.click("#btn-add");
-    await page.waitForTimeout(300);
+    ok(await waitFor(() => page.evaluate((d) => { const b = document.querySelector("#order-list .carry-badge"); return !!b && b.textContent.includes("DRV2") && b.textContent.includes(d); }, twoDaysAgo)),
+      "handover: carry-over badge shows the earlier driver + date before submit");
     await page.selectOption("#agent-select", "DRV1");
     await page.click("#btn-submit");
     const today = new Date().toISOString().split("T")[0];
@@ -190,6 +195,10 @@ async function loadRules() {
     const h = (await db.doc(`handover_log/260136718_${today}`).get()).data() || {};
     ok(h.store_id === "Online" && h.agent_id === "DRV1" && h.status === "Handed Over" && !!h.zone_name, "handover: payload unchanged (store Online, driver, route, Handed Over)");
     ok((await db.doc(`order_index/260136718_${today}`).get()).exists, "handover: order_index written");
+    const old = (await db.doc(`handover_log/260136718_${twoDaysAgo}`).get()).data() || {};
+    ok(old.status === "Reassigned" && old.reassigned_to === "DRV1" && old.reassigned_by === "staff1" && old.reassigned_key === `260136718_${today}` && !!old.reassigned_at,
+      "handover: earlier-day active entry marked Reassigned (to, by, key, at)");
+    ok(old.agent_id === "DRV2" && JSON.stringify(h.reassigned_from) === JSON.stringify([`260136718_${twoDaysAgo}`]), "handover: old entry keeps its driver; new entry links reassigned_from");
 
     await page.click("#logout-btn");
     await page.waitForTimeout(500);
@@ -663,6 +672,11 @@ async function loadRules() {
     await page.reload();
     ok(await waitFor(async () => JSON.stringify(await cardIds()) === JSON.stringify(["260150003", "260150002", "260150001", "260150004"])), "route: saved order kept after reload; new order added at the end");
     ok(await page.evaluate(() => document.querySelector('.order-assign-card[data-key^="260150004"]').innerText.includes("جديد")), "route: new order marked جديد");
+    ok(await page.evaluate(() => !document.querySelector("#assigned-orders-list .route-old")), "route: today's orders carry no earlier-day tag");
+    await db.doc(`handover_log/260150001_${today}`).update({handover_ts: admin.firestore.Timestamp.fromMillis(Date.now() - 2 * 86400000)});
+    await page.reload();
+    ok(await waitFor(() => page.evaluate(() => { const c = document.querySelector('.order-assign-card[data-key^="260150001"]'); return !!c && c.innerText.includes("من يوم سابق"); })), "route: order handed over on an earlier day tagged من يوم سابق");
+    ok(await page.evaluate(() => document.querySelectorAll("#assigned-orders-list .route-old").length === 1), "route: only that order is tagged");
     // Order details: quick button + AR/EN templates
     await page.evaluate(() => document.addEventListener("click", (e) => { if (e.target.closest("a.wa-btn")) e.preventDefault(); }, true));
     await page.click('.order-assign-card[data-key^="260150002"] [data-act="open"]');
