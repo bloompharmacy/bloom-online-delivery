@@ -2868,27 +2868,32 @@
       return { customerName, phone, address, total, totalRaw, isPaid, payKind, paymentLabel, productCount };
     }
 
-    /* Payment method shown to drivers. Shopify marks card-on-delivery, valU and
-       bank-points orders differently from plain COD only through the gateway
-       name (payment_gateway_names → orders.paymentGatewayNames) or tags, so
-       both are checked. Order of checks matters:
-         bank points → paid (financial status paid, or valU) → card on delivery → cash. */
+    /* Payment method shown to drivers. In this store Shopify adds the payment
+       method as an order TAG. Rules (agreed 2026-12-09):
+         1. financialStatus 'paid' FIRST → مدفوع (online, valU, …), whatever the tags.
+         2. Unpaid: exact tag match (case-insensitive), paymentGatewayNames as fallback:
+              "Credit Card on Delivery"        → كريدت كارد عند الاستلام
+              "CIB/AlAhly/BanqueMisr Points"   → نقاط بنك
+         3. Everything else → كاش عند الاستلام. */
     const PAYMENT_KINDS = {
       paid:   { label: '✅ مدفوع',                    text: 'مدفوع' },
       points: { label: '🏦 نقاط بنك',                 text: 'نقاط بنك' },
       card:   { label: '💳 كريدت كارد عند الاستلام',   text: 'كريدت كارد عند الاستلام' },
       cod:    { label: '💵 كاش عند الاستلام',          text: 'كاش عند الاستلام' },
     };
+    const PAYMENT_TAGS = {
+      'credit card on delivery':      'card',
+      'cib/alahly/banquemisr points': 'points',
+    };
     function paymentKind(s) {
       if (!s) return 'cod';
-      const gw = [].concat(s.paymentGatewayNames || s.payment_gateway_names || [], s.gateway || [])
-        .map(x => String(x || ''));
-      const tags = Array.isArray(s.tags) ? s.tags.join(',') : String(s.tags || '');
-      const hay = (gw.join(' | ') + ' | ' + tags).toLowerCase();
-      const fin = String(s.financial_status || s.financialStatus || s.payment_status || s.paymentStatus || '').toLowerCase();
-      if (/\bpoints?\b|نقاط|loyalty|diskwired|disk wired/.test(hay)) return 'points';
-      if (fin === 'paid' || fin === 'مدفوع' || /valu|فاليو/.test(hay)) return 'paid';
-      if (/card on delivery|card upon delivery|card at delivery|credit card on|visa on delivery|\bpos\b|كريدت|فيزا|بطاقة/.test(hay)) return 'card';
+      const fin = String(s.financial_status || s.financialStatus || s.payment_status || s.paymentStatus || '').trim().toLowerCase();
+      if (fin === 'paid' || fin === 'مدفوع') return 'paid';
+      const norm = x => String(x || '').trim().toLowerCase();
+      const tags = (Array.isArray(s.tags) ? s.tags : String(s.tags || '').split(',')).map(norm).filter(Boolean);
+      for (const t of tags) if (PAYMENT_TAGS[t]) return PAYMENT_TAGS[t];
+      const gw = [].concat(s.paymentGatewayNames || s.payment_gateway_names || [], s.gateway || []).map(norm);
+      for (const g of gw) if (PAYMENT_TAGS[g]) return PAYMENT_TAGS[g];
       return 'cod';
     }
 
@@ -3463,7 +3468,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.6 (payment method labels + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.7 (payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 
