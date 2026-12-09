@@ -2792,7 +2792,7 @@
         return {
           customerName: '—', phone: '—', address: '—',
           total: '—', totalRaw: 0,
-          isPaid: false, paymentLabel: '💵 كاش عند التسليم',
+          isPaid: false, payKind: 'cod', paymentLabel: '💵 كاش عند الاستلام',
           productCount: 0
         };
       }
@@ -2852,12 +2852,10 @@
       );
       const total = totalRaw > 0 ? totalRaw.toFixed(2) + ' EGP' : '—';
 
-      // ── Payment Status ────────────────────────────────────────────────────
-      const finStatus = String(
-        s.financial_status || s.financialStatus || s.payment_status || s.paymentStatus || ''
-      ).toLowerCase();
-      const isPaid = finStatus === 'paid' || finStatus === 'مدفوع';
-      const paymentLabel = isPaid ? '✅ مدفوع' : '💵 كاش عند التسليم';
+      // ── Payment method (what the driver collects) ─────────────────────────
+      const payKind = paymentKind(s);
+      const isPaid = payKind === 'paid';
+      const paymentLabel = PAYMENT_KINDS[payKind].label;
 
       // ── Product Count ─────────────────────────────────────────────────────
       const productCount =
@@ -2867,7 +2865,31 @@
         || Number(s.line_items_count) || Number(s.lineItemsCount)
         || 0;
 
-      return { customerName, phone, address, total, totalRaw, isPaid, paymentLabel, productCount };
+      return { customerName, phone, address, total, totalRaw, isPaid, payKind, paymentLabel, productCount };
+    }
+
+    /* Payment method shown to drivers. Shopify marks card-on-delivery, valU and
+       bank-points orders differently from plain COD only through the gateway
+       name (payment_gateway_names → orders.paymentGatewayNames) or tags, so
+       both are checked. Order of checks matters:
+         bank points → paid (financial status paid, or valU) → card on delivery → cash. */
+    const PAYMENT_KINDS = {
+      paid:   { label: '✅ مدفوع',                    text: 'مدفوع' },
+      points: { label: '🏦 نقاط بنك',                 text: 'نقاط بنك' },
+      card:   { label: '💳 كريدت كارد عند الاستلام',   text: 'كريدت كارد عند الاستلام' },
+      cod:    { label: '💵 كاش عند الاستلام',          text: 'كاش عند الاستلام' },
+    };
+    function paymentKind(s) {
+      if (!s) return 'cod';
+      const gw = [].concat(s.paymentGatewayNames || s.payment_gateway_names || [], s.gateway || [])
+        .map(x => String(x || ''));
+      const tags = Array.isArray(s.tags) ? s.tags.join(',') : String(s.tags || '');
+      const hay = (gw.join(' | ') + ' | ' + tags).toLowerCase();
+      const fin = String(s.financial_status || s.financialStatus || s.payment_status || s.paymentStatus || '').toLowerCase();
+      if (/\bpoints?\b|نقاط|loyalty|diskwired|disk wired/.test(hay)) return 'points';
+      if (fin === 'paid' || fin === 'مدفوع' || /valu|فاليو/.test(hay)) return 'paid';
+      if (/card on delivery|card upon delivery|card at delivery|credit card on|visa on delivery|\bpos\b|كريدت|فيزا|بطاقة/.test(hay)) return 'card';
+      return 'cod';
     }
 
     /* =====================================================================
@@ -3271,7 +3293,7 @@
       const phone        = m.phone;
       const address      = m.address;
       const total        = m.total;
-      const paymentType  = m.isPaid ? 'مدفوع مسبقاً' : 'كاش عند التسليم';
+      const paymentType  = PAYMENT_KINDS[m.payKind].text;
       const productCount = m.productCount;
       const handoverTs   = handover.handover_ts?.toDate?.() || null;
 
@@ -3441,7 +3463,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.5 (tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.6 (payment method labels + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 
