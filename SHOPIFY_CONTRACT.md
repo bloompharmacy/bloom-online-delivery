@@ -4,16 +4,17 @@
 > and write around it. Any parity upgrade must keep every item below working unchanged.
 > Recorded at baseline commit `4bac96d` on `main` (Step 0 of the parity plan; roll back to it if needed).
 > If a change needs to break an item here, stop and get an explicit decision first.
+> Last refreshed 2026-12-09 after the parity work (Steps 0–7).
 
 ## 1. Who writes what
 
 | Collection | Writer | Apps' access |
 |---|---|---|
-| `orders` | **External Shopify sync** (Vercel webhook; not in this repo; SDK type unverified) | **Read only.** No app ever writes `orders`. |
+| `orders` | **External Shopify sync** (Vercel webhook; not in this repo). Uses the **Firebase Admin SDK** (`FIREBASE_PRIVATE_KEY` / `FIREBASE_CLIENT_EMAIL`, confirmed 2026-12-09), so it bypasses Firestore rules. | **Read only.** No app ever writes `orders`; the rules deny every client write. |
 | `order_index/{order_id}_{UTC YYYY-MM-DD}` | `handover.html` `submitHandover()` (create only, never updated) | handover reads in the same transaction |
-| `handover_log/{order_id}_{UTC YYYY-MM-DD}[_r<ms>]` | `handover.html` (create), `delivery.html` (update `status` + `last_updated` only), `admin.html` (void/reopen) | all three |
-| `delivery_confirm/{same key as handover_log}` | `delivery.html` `submitConfirmation()` | delivery, admin |
-| `agent_payout/{agent_id}_{docKey}` | `admin.html` Payout Matrix (`savePayoutRow` / save-all) | admin (Payout + Driver Payroll) |
+| `handover_log/{order_id}_{UTC YYYY-MM-DD}[_r<ms>]` | `handover.html` (create; delete is manager-only), `delivery.html` (update `status` + `last_updated` only), `admin.html` (void/reopen, return decision fields) | all three |
+| `delivery_confirm/{same key as handover_log}` | `delivery.html` `submitConfirmation()` (returns carry `return_approval_status: 'Pending'`, `fee_finalized: false`), `delivery.html` `saveSettlement()` (`cash_settled` only), `admin.html` `decideOrderReturn()` (`return_approval_status`, `fee_finalized`, `return_approved_by/_at`) | delivery, admin, handover (history details) |
+| `agent_payout/{agent_id}_{docKey}` | `admin.html` Payout Matrix (`savePayoutRow` / save-all) **only**. Return approval never writes it, so payroll Agent Share can't double-count a return. | admin (Payout + Driver Payroll) |
 
 ## 2. The `orders` lookup (load-bearing)
 
@@ -74,3 +75,26 @@ Index needed: single-field equality on `orders.shopifyOrderName` (automatic).
    writes `agent_payout`.
 4. Re-scan the same barcode in handover → blocked as duplicate.
 5. `node tools/check-syntax.mjs` → 0 failed.
+
+Automated equivalent (runs every app in Chromium against the emulators, under the real
+`firestore.rules`, and fails on any permission error):
+```
+npm i --prefix /tmp/websdk firebase@10.12.0        # once: the web SDK the pages load
+cd functions && npm ci && npm run build && cd ..
+firebase emulators:exec --project demo-bloom-online --only auth,firestore,functions "node functions/test/e2e-apps.emulator.test.js"
+firebase emulators:exec --project demo-bloom-online --only auth,firestore "node functions/test/rules.emulator.test.js"
+```
+
+## 7. Revenue vs. driver pay (Step 6c)
+
+- **Revenue** (Dashboard, Orders cards, Financial / Branch / Zone reports) goes through `revenueFeeForRow()`:
+  a `Returned` order counts its zone fee only once a manager approves it; pending or rejected returns
+  count 0. Returns recorded before this feature (no `return_approval_status`) count as approved.
+- **Driver pay** (Payroll "Agent Share") comes only from `agent_payout`, which the Payout Matrix writes.
+
+## 8. Firestore rules (Step 7, published 2026-12-09)
+
+`firestore.rules` is the source of truth. It is published **manually** in Firebase Console → Firestore
+Database → Rules; `firestore.rules.rollback` holds the previous open rules for an instant rollback.
+Access is by the custom-claim `role` (`staff`, `store_admin`, `super_admin`, `agent`) that the
+`login` / `saveUser` callables mint. `agent_secrets`, `user_secrets` and `login_attempts` are server-only.
