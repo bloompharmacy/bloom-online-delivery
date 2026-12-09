@@ -200,32 +200,26 @@
     <h1>Bloom Handover</h1>
     <p>Sign in to continue</p>
 
-    <!-- Phase 2 (Hybrid Auth): Email/Password sign-in (staff, store_admin, AND
-         super_admin) — the SAME credentials used on the Manager app. Passcode
-         stays available below during the transition (dual-auth). -->
-    <input type="email" id="login-email" placeholder="Email"
-           autocomplete="username" name="handover-email"
-           style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
-    <input type="password" id="login-password" placeholder="Password"
-           autocomplete="current-password" name="handover-password"
-           style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
-    <button class="btn-primary" id="btn-login-email">Sign in</button>
-    <button type="button" id="btn-forgot"
-            style="background:none;border:none;color:var(--bloom,#b22025);cursor:pointer;font-size:13px;margin:8px 0 2px;">Forgot password?</button>
-
-    <div style="display:flex;align-items:center;gap:8px;margin:16px 0 10px;color:var(--muted,#9aa0a6);font-size:12px;">
-      <span style="flex:1;height:1px;background:var(--border,#e3e6ea);"></span>
-      <span>or use your passcode</span>
-      <span style="flex:1;height:1px;background:var(--border,#e3e6ea);"></span>
-    </div>
-
+    <!-- Step 6a: Username + Passcode (the same login as Bloom Online Manager).
+         Email is used only to reset a forgotten passcode. -->
+    <input type="text" id="username-input" placeholder="Username"
+           autocomplete="username" autocapitalize="none" spellcheck="false" name="handover-username"
+           style="width:100%;padding:12px 14px;margin:6px 0 10px;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
     <input type="password" class="pin-input" id="passcode-input"
            inputmode="numeric" maxlength="10" placeholder="••••"
            autocomplete="one-time-code"
            data-form-type="other"
            name="passcode-otp">
     <button class="btn-primary" id="unlock-btn">Unlock</button>
-    <div class="error-msg" id="login-error">Invalid passcode. Please try again.</div>
+    <div class="error-msg" id="login-error">Invalid username or passcode. Please try again.</div>
+    <button type="button" id="btn-forgot"
+            style="background:none;border:none;color:var(--bloom,#b22025);cursor:pointer;font-size:13px;margin:12px 0 2px;">Forgot passcode?</button>
+    <div id="forgot-box" style="display:none;margin-top:6px;">
+      <input type="email" id="forgot-email" placeholder="Your email"
+             autocomplete="email" name="handover-reset-email"
+             style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
+      <button class="btn-primary" id="btn-send-reset">Email me a reset link</button>
+    </div>
   </div>
 </div>
 
@@ -338,68 +332,13 @@
   </div>
 </div>
 
-<!-- ===== Self-Service Email Enrollment (dual-auth soak) ===== -->
-<style>
-  #enroll-overlay { position:fixed; inset:0; background:rgba(26,26,46,.55); display:none; align-items:center; justify-content:center; padding:20px; z-index:9000; }
-  #enroll-overlay.show { display:flex; }
-  .enroll-card { background:var(--surface,#fff); border-radius:var(--radius-lg,20px); box-shadow:0 12px 40px rgba(0,0,0,.25); width:100%; max-width:420px; padding:28px 26px; max-height:92vh; overflow-y:auto; }
-  .enroll-head { text-align:center; margin-bottom:18px; }
-  .enroll-title { font-family:'Sora',sans-serif; font-size:19px; font-weight:700; color:var(--bloom,#b22025); margin-bottom:10px; }
-  .enroll-sub-ar { font-size:14px; color:var(--text,#1a1a2e); line-height:1.7; margin-bottom:8px; }
-  .enroll-sub-en { font-size:12.5px; color:var(--muted,#6b7280); line-height:1.5; }
-  .enroll-field { margin-bottom:14px; text-align:left; }
-  .enroll-label { display:block; font-size:12.5px; font-weight:600; color:var(--text,#1a1a2e); margin-bottom:6px; }
-  .enroll-input { width:100%; padding:13px 14px; font-size:15px; border:2px solid var(--border,#e5e7eb); border-radius:var(--radius,12px); outline:none; font-family:'DM Sans',sans-serif; transition:border-color .2s; box-sizing:border-box; }
-  .enroll-input:focus { border-color:var(--bloom,#b22025); box-shadow:0 0 0 3px rgba(178,32,37,.10); }
-  .enroll-input.err { border-color:var(--error,#dc2626); }
-  .enroll-pw-wrap { position:relative; }
-  .enroll-pw-toggle { position:absolute; right:10px; top:50%; transform:translateY(-50%); background:none; border:none; cursor:pointer; font-size:12px; color:var(--bloom,#b22025); font-weight:600; padding:4px 6px; }
-  .enroll-inline-err { color:var(--error,#dc2626); font-size:12px; margin-top:6px; display:none; font-weight:500; }
-  .enroll-inline-err.show { display:block; }
-  .enroll-actions { margin-top:20px; }
-  .enroll-btn-primary { width:100%; padding:14px; background:var(--bloom,#b22025); color:#fff; border:none; border-radius:var(--radius-full,100px); font-family:'Sora',sans-serif; font-size:15px; font-weight:600; cursor:pointer; box-shadow:0 4px 16px rgba(178,32,37,.25); transition:background .2s; }
-  .enroll-btn-primary:hover:not(:disabled) { background:var(--bloom-dark,#8b191d); }
-  .enroll-btn-primary:disabled { opacity:.6; cursor:default; }
-  .enroll-btn-skip { width:100%; padding:11px; background:transparent; border:none; color:var(--muted,#6b7280); font-size:13.5px; font-weight:600; cursor:pointer; margin-top:8px; }
-  .enroll-btn-skip:hover { color:var(--text,#1a1a2e); }
-</style>
-<div id="enroll-overlay" role="dialog" aria-modal="true" aria-labelledby="enroll-title">
-  <div class="enroll-card">
-    <div class="enroll-head">
-      <div class="enroll-title" id="enroll-title">تفعيل الدخول بالإيميل / Set Up Email Login</div>
-      <div class="enroll-sub-ar" dir="rtl">دي طريقة الدخول الجديدة — سجّل إيميلك في بلوم واختار كلمة مرور (6 حروف أو أرقام على الأقل) عشان تدخل بيهم بعد كده ومش هتحتاج الباص كود تاني.</div>
-      <div class="enroll-sub-en">This is the new way to sign in. Add your Bloom email and choose a password (6+ characters) — you won't need your passcode after this.</div>
-    </div>
-    <div class="enroll-field">
-      <label class="enroll-label" for="enroll-email">Email / الإيميل</label>
-      <input class="enroll-input" id="enroll-email" type="email" autocomplete="email" placeholder="name@bloom.com.eg" />
-    </div>
-    <div class="enroll-field">
-      <label class="enroll-label" for="enroll-password">Password / كلمة المرور</label>
-      <div class="enroll-pw-wrap">
-        <input class="enroll-input" id="enroll-password" type="password" autocomplete="new-password" placeholder="••••••" />
-        <button type="button" class="enroll-pw-toggle" id="enroll-pw-toggle">Show</button>
-      </div>
-    </div>
-    <div class="enroll-field">
-      <label class="enroll-label" for="enroll-password2">Confirm Password / تأكيد كلمة المرور</label>
-      <input class="enroll-input" id="enroll-password2" type="password" autocomplete="new-password" placeholder="••••••" />
-      <div class="enroll-inline-err" id="enroll-err"></div>
-    </div>
-    <div class="enroll-actions">
-      <button class="enroll-btn-primary" id="enroll-save">حفظ وتفعيل / Save &amp; Activate</button>
-      <button class="enroll-btn-skip" id="enroll-skip">تخطي مؤقتاً / Skip for now</button>
-    </div>
-  </div>
-</div>
-
 <script type="module">
 // Build verification — confirms which deploy is live in browser console
 console.log('[Bloom Handover] Build: 2026-05-16 — v2026-05-16d (deactivation heartbeat + zone refresh + active-status filter)');
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, runTransaction, setDoc, updateDoc, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getAuth, signInAnonymously, signOut, onAuthStateChanged,
-  signInWithEmailAndPassword, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+  signInWithCustomToken, sendSignInLinkToEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
 
 // ── Firebase init ─────────────────────────────────────────────────────────────
@@ -534,21 +473,15 @@ function vibrate() { try { if (navigator.vibrate) navigator.vibrate([60,30,40]);
 // ── Attach all event listeners immediately (module is already loaded) ─────────
 document.getElementById('unlock-btn').addEventListener('click', handleLogin);
 document.getElementById('passcode-input').addEventListener('keydown', e => { if (e.key === 'Enter') handleLogin(); });
-// Phase 2 (Hybrid Auth): Email/Password + forgot-password wiring (dual-auth).
-document.getElementById('btn-login-email').addEventListener('click', handleEmailLogin);
-document.getElementById('btn-forgot').addEventListener('click', handleForgotPassword);
-// Self-service email enrollment modal wiring.
-document.getElementById('enroll-save').addEventListener('click', handleEnrollSave);
-document.getElementById('enroll-skip').addEventListener('click', closeEnrollModal);
-document.getElementById('enroll-pw-toggle').addEventListener('click', function() {
-  const p = document.getElementById('enroll-password');
-  const show = p.type === 'password';
-  p.type = show ? 'text' : 'password';
-  this.textContent = show ? 'Hide' : 'Show';
+document.getElementById('username-input').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('passcode-input').focus(); } });
+// Step 6a: forgotten passcode → reset link to the account's email.
+document.getElementById('btn-forgot').addEventListener('click', () => {
+  const box = document.getElementById('forgot-box');
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  if (box.style.display === 'block') document.getElementById('forgot-email').focus();
 });
-document.getElementById('enroll-password2').addEventListener('keydown', e => { if (e.key === 'Enter') handleEnrollSave(); });
-document.getElementById('login-email').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('login-password').focus(); } });
-document.getElementById('login-password').addEventListener('keydown', e => { if (e.key === 'Enter') handleEmailLogin(); });
+document.getElementById('btn-send-reset').addEventListener('click', handleForgotPasscode);
+document.getElementById('forgot-email').addEventListener('keydown', e => { if (e.key === 'Enter') handleForgotPasscode(); });
 document.getElementById('logout-btn').addEventListener('click', handleLogout);
 document.getElementById('btn-cam').addEventListener('click', toggleCamera);
 document.getElementById('btn-flash').addEventListener('click', toggleFlash);
@@ -611,8 +544,11 @@ try {
     // user — stops User B from loading User A's cached screen after a portal
     // account switch. Passcode sessions run on anonymous auth (cu is anonymous →
     // guard skipped), so the passcode fallback is untouched.
+    // Step 6a: every valid session is a real (non-anonymous) Auth user, so a
+    // session restored onto an anonymous/absent user (pre-6a passcode session)
+    // is discarded too — the user signs in once with username + passcode.
     const cu = auth.currentUser;
-    let staleForAuthUser = false;
+    let staleForAuthUser = !cu || cu.isAnonymous;
     if (cu && !cu.isAnonymous) {
       const uidMatch   = parsed.uid   && cu.uid   && parsed.uid === cu.uid;
       const emailMatch = parsed.email && cu.email && String(parsed.email).toLowerCase() === String(cu.email).toLowerCase();
@@ -628,11 +564,10 @@ try {
       // Online: sessions restored from the pre-parity build carry no loginTs —
       // start their 60-minute clock now rather than letting them never expire.
       if (!session.loginTs) { session.loginTs = Date.now(); try { localStorage.setItem(HS_KEY, JSON.stringify(session)); } catch(e) {} }
-      // Email / portal sessions: keep the revoke watch armed after a reload.
+      // Keep the revoke watch armed after a reload (all sessions are real users).
       // (deferred: the watch's state is declared further down this module)
-      if (session.auth_method === 'email' || session.auth_method === 'portal_sso') setTimeout(startRevokeWatch, 0);
-      // A3: backfill RBAC claims for this restored session before booting.
-      ensureClaims().finally(() => bootApp());
+      setTimeout(startRevokeWatch, 0);
+      bootApp();
     }
   }
 } catch(e) {}
@@ -653,120 +588,52 @@ document.getElementById('h-to').value   = today;
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 async function handleLogin() {
+  const username = document.getElementById('username-input').value.trim();
   const passcode = document.getElementById('passcode-input').value.trim();
-  if (!passcode) return;
+  const errEl = document.getElementById('login-error');
+  if (!username || !passcode) {
+    errEl.textContent = 'Enter your username and passcode.';
+    errEl.style.display = 'block';
+    return;
+  }
   showLoader('Verifying...');
   try {
-    // v3-ready login: the login() callable is the credential authority. It
-    // validates existence + active status server-side (Admin SDK, bypasses
-    // rules) and mints { role, store_id, user_id } claims. We no longer read
-    // /users to validate — that read is denied for not-yet-logged-in users.
-    let claims;
+    // Step 6a: login() checks username + passcode server-side (hashed passcode,
+    // lockout after 5 misses) and returns a sign-in token for the user's OWN
+    // Firebase Auth identity, with { role, store_id, passcode: <doc id> } claims.
+    let data;
     try {
-      const res = await httpsCallable(functions, 'login')({ kind: 'user', identifier: passcode });
-      claims = res.data;
-      await auth.currentUser.getIdToken(true); // load the minted claims into the token
+      if (!auth.currentUser) await signInAnonymously(auth); // login() needs a caller
+      const res = await httpsCallable(functions, 'login')({ kind: 'user', identifier: username, secret: passcode });
+      data = res.data || {};
+      // Account-switch hygiene: start clean before the new user signs in.
+      try { localStorage.removeItem(HS_KEY); localStorage.removeItem(HO_KEY); } catch(e) {}
+      orders = [];
+      await signInWithCustomToken(auth, data.token);
     } catch (err) {
       hideLoader();
-      const errEl = document.getElementById('login-error');
       errEl.textContent = (err && err.code === 'functions/resource-exhausted')
         ? 'Too many attempts. Please wait a few minutes and try again.'
-        : 'Invalid passcode. Please try again.';
+        : (err && err.code === 'auth/user-disabled')
+          ? 'This account is inactive. Contact your admin.'
+          : 'Invalid username or passcode. Please try again.';
       errEl.style.display = 'block';
       document.getElementById('passcode-input').value = '';
       return;
     }
-    // Claims are in the token now → a self-read of the user doc is allowed.
-    // Online: login() resolves the typed passcode to the /users DOC ID (doc id or
-    // `passcode` field) and returns it as claims.passcode — use that id.
-    const docId = (claims && claims.passcode) || passcode;
-    let userData = {};
-    try {
-      const uDoc = await getDoc(doc(db, 'users', docId));
-      if (uDoc.exists()) userData = uDoc.data();
-    } catch (e) { console.warn('[login] user self-read failed (non-fatal):', e && e.code); }
-    session = { passcode: docId, username: userData.username || passcode, store_id: ONLINE_STORE_ID, role: claims.role, uid: (auth.currentUser && auth.currentUser.uid) || '', loginTs: Date.now(), auth_method: 'passcode' };
+    const cu = auth.currentUser;
+    const claims = (await cu.getIdTokenResult()).claims || {};
+    const docId = claims.passcode || data.passcode;
+    session = { passcode: docId, username: data.username || username, store_id: ONLINE_STORE_ID, role: claims.role || data.role, uid: cu.uid, loginTs: Date.now(), auth_method: 'passcode' };
     try { localStorage.setItem(HS_KEY, JSON.stringify(session)); } catch(e) {}
-    document.getElementById('login-error').style.display = 'none';
+    errEl.style.display = 'none';
+    document.getElementById('passcode-input').value = '';
     hideLoader();
+    startRevokeWatch();
     bootApp();
-    // Self-service email enrollment: offer only to passcode-only accounts that
-    // have NOT yet bound an email/uid (dual-auth soak). One-time — the backend
-    // write makes the condition permanently false afterwards.
-    maybeShowEnroll(userData);
   } catch(e) {
     hideLoader();
     showToast('Connection error — try again', 'error');
-  }
-}
-
-/* ===================== Self-Service Email Enrollment =====================
-   Shown right after a successful PASSCODE login when /users/{passcode} has no
-   email AND no uid. Binds the caller's own email+password via selfEnrollEmail
-   (server-authoritative, one-time). Drivers never reach this (handover only). */
-function maybeShowEnroll(userData) {
-  try {
-    const hasEmail = userData && typeof userData.email === 'string' && userData.email.trim().length > 0;
-    const hasUid   = userData && typeof userData.uid === 'string' && userData.uid.length > 0;
-    if (hasEmail || hasUid) return;
-    openEnrollModal();
-  } catch (e) { /* non-fatal — never block the shift */ }
-}
-function openEnrollModal() {
-  const em = document.getElementById('enroll-email');
-  const p1 = document.getElementById('enroll-password');
-  const p2 = document.getElementById('enroll-password2');
-  const err = document.getElementById('enroll-err');
-  if (em) em.value = ''; if (p1) p1.value = ''; if (p2) p2.value = '';
-  if (err) { err.textContent = ''; err.classList.remove('show'); }
-  [em, p1, p2].forEach(el => el && el.classList.remove('err'));
-  document.getElementById('enroll-overlay').classList.add('show');
-  if (em) setTimeout(() => em.focus(), 50);
-}
-function closeEnrollModal() {
-  document.getElementById('enroll-overlay').classList.remove('show');
-}
-function enrollShowErr(msg, fields) {
-  const err = document.getElementById('enroll-err');
-  err.textContent = msg; err.classList.add('show');
-  (fields || []).forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('err'); });
-}
-async function handleEnrollSave() {
-  const em = document.getElementById('enroll-email');
-  const p1 = document.getElementById('enroll-password');
-  const p2 = document.getElementById('enroll-password2');
-  const err = document.getElementById('enroll-err');
-  const saveBtn = document.getElementById('enroll-save');
-  err.classList.remove('show'); err.textContent = '';
-  [em, p1, p2].forEach(el => el.classList.remove('err'));
-  const email = (em.value || '').trim().toLowerCase();
-  const pw = p1.value || '';
-  const pw2 = p2.value || '';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { enrollShowErr('Enter a valid email address. / اكتب إيميل صحيح.', ['enroll-email']); return; }
-  if (pw.length < 6) { enrollShowErr('Password must be at least 6 characters. / كلمة المرور 6 حروف على الأقل.', ['enroll-password']); return; }
-  if (pw !== pw2) { enrollShowErr('Passwords do not match. / كلمتا المرور غير متطابقتين.', ['enroll-password', 'enroll-password2']); return; }
-  saveBtn.disabled = true;
-  const origLabel = saveBtn.textContent;
-  saveBtn.textContent = '...جارٍ الحفظ / Saving';
-  try {
-    const res = await httpsCallable(functions, 'selfEnrollEmail')({ email, password: pw });
-    const data = (res && res.data) || {};
-    // Update in-memory + stored session so it never re-triggers this session.
-    if (session) { session.email = email; session.uid = data.uid || true; try { localStorage.setItem(HS_KEY, JSON.stringify(session)); } catch(e) {} }
-    closeEnrollModal();
-    showToast('تم التفعيل! تقدر تدخل بالإيميل بعد كده. / Email login activated.', 'success');
-  } catch (e) {
-    const code = (e && e.code) || '';
-    console.error('[selfEnroll] failed:', code, e && e.message);
-    let msg;
-    if (code === 'functions/already-exists') msg = 'This email is already registered. Use "Forgot password?" or contact your admin. / الإيميل ده مسجّل قبل كده.';
-    else if (code === 'functions/failed-precondition') msg = 'Email login is already set up for this account. / الحساب ده مفعّل بالإيميل بالفعل.';
-    else if (code === 'functions/invalid-argument') msg = 'Check your email and password and try again. / راجع الإيميل وكلمة المرور.';
-    else if (code === 'functions/permission-denied') msg = 'This account is not allowed to enroll — contact your admin. / الحساب ده مش مسموح له يفعّل، كلّم المسؤول.';
-    else msg = (e && e.message) ? e.message : 'Something went wrong — please try again. / حصل خطأ، حاول تاني.';
-    enrollShowErr(msg);
-    saveBtn.disabled = false;
-    saveBtn.textContent = origLabel;
   }
 }
 
@@ -808,106 +675,28 @@ async function resolveUserFromClaims(firebaseUser, claims, logTag) {
   return { passcode, userData };
 }
 
-/* ===================== Phase 2 — Email/Password login (dual-auth) =============
-   The real Firebase Auth user already carries { role, store_id, user_id } custom
-   claims (minted by provisionUserAuth), so this path needs NO login() callable.
-   Allows staff, store_admin AND super_admin — same credentials as the Manager
-   app. The passcode path above stays fully intact (both remain valid). =========*/
-async function handleEmailLogin() {
-  const emEl = document.getElementById('login-email');
-  const pwEl = document.getElementById('login-password');
-  const errEl = document.getElementById('login-error');
-  const email = (emEl.value || '').trim();
-  const password = pwEl.value || '';
-  if (!email || !password) {
-    errEl.textContent = 'Enter your email and password.';
-    errEl.style.display = 'block';
-    return;
-  }
-  showLoader('Signing in...');
+/* ===================== Step 6a — forgotten passcode =========================
+   Sends Firebase's reset email to the account's address. The link opens
+   reset-passcode.html (Firebase email sign-in link — no template change
+   needed), where the user chooses a new passcode. Never reveals whether an email exists. ===*/
+async function handleForgotPasscode() {
+  const email = (document.getElementById('forgot-email').value || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast('Enter the email on your Bloom account.', 'error'); return; }
+  showLoader('Sending reset link...');
   try {
-    let cred;
-    try {
-      cred = await signInWithEmailAndPassword(auth, email, password);
-    } catch (err) {
-      hideLoader();
-      errEl.textContent = (err && err.code === 'auth/too-many-requests')
-        ? 'Too many attempts. Please wait and try again.'
-        : (err && err.code === 'auth/user-disabled')
-          ? 'This account has been deactivated.'
-          : 'Invalid email or password.';
-      errEl.style.display = 'block';
-      return;
-    }
-    const tok = await cred.user.getIdTokenResult(true); // force claims into token
-    const claims = tok.claims || {};
-    // Resolve the user's /users doc in STRICT priority order, using a candidate
-    // ONLY when it is a non-empty string — so a missing/empty claim can never
-    // accidentally match the first doc lacking that field. `claims.user_id` is a
-    // RESERVED ID-token field that reads back as the Auth UID on the client, so a
-    // candidate equal to cred.user.uid is skipped (it is a UID, not a doc id).
-    const { passcode: _pc, userData: _ud } =
-      await resolveUserFromClaims(cred.user, claims, '[email-login]');
-    let passcode = _pc, userData = _ud;
-    // Doc-first (admin-managed source of truth), then the claim — so a stale/wrong
-    // token claim can never override the real role.
-    const effectiveRole = (userData && userData.role) || claims.role || '';
-    if (!passcode || !effectiveRole) {
-      hideLoader();
-      await auth.signOut().catch(() => {});
-      errEl.textContent = 'Account not fully provisioned. Contact an admin.';
-      errEl.style.display = 'block';
-      return;
-    }
-    userData = userData || {};
-    session = {
-      passcode,
-      username: userData.name || userData.username || email,
-      store_id: ONLINE_STORE_ID,
-      role: effectiveRole,
-      email: userData.email || email,
-      uid: (cred.user && cred.user.uid) || '',
-      loginTs: Date.now(),
-      auth_method: 'email'
-    };
-    try { localStorage.setItem(HS_KEY, JSON.stringify(session)); } catch(e) {}
-    errEl.style.display = 'none';
-    emEl.value = ''; pwEl.value = '';
-    hideLoader();
-    startRevokeWatch();
-    bootApp();
-  } catch (e) {
-    hideLoader();
-    showToast('Connection error — try again', 'error');
-  }
-}
-
-async function handleForgotPassword() {
-  const email = (document.getElementById('login-email').value || '').trim();
-  const errEl = document.getElementById('login-error');
-  if (!email) {
-    errEl.textContent = 'Enter your email above first, then tap "Forgot password?".';
-    errEl.style.display = 'block';
-    return;
-  }
-  showLoader('Sending reset email...');
-  try {
-    await sendPasswordResetEmail(auth, email);
-    hideLoader();
-    showToast('Password reset email sent. Check your inbox.', 'success');
-  } catch (err) {
-    hideLoader();
-    // Never reveal whether the email has an account (no enumeration).
-    showToast('If that email has an account, a reset link is on its way.', 'info');
-  }
+    try { localStorage.setItem('bloom_os_reset_email', email); } catch (_) {}
+    await sendSignInLinkToEmail(auth, email, { url: new URL('reset-passcode.html', location.href).href, handleCodeInApp: true });
+  } catch (err) { /* same message either way (no account enumeration) */ }
+  hideLoader();
+  showToast('If that email has a Bloom account, a reset link is on its way.', 'info');
+  document.getElementById('forgot-box').style.display = 'none';
 }
 
 /* ===================== Phase 2 — token-revocation watch ======================
    setUserStatus deactivates by disabling the Auth user + revokeRefreshTokens().
    The Web SDK gets no server push on revoke, so we force a token refresh on an
-   interval; the first refresh after revoke throws → force logout. Only arms for
-   a real (email) session; passcode sessions are anonymous (nothing to revoke)
-   and are already covered by the /users status heartbeat below. ===============*/
+   interval; the first refresh after revoke throws → force logout. Since Step 6a
+   every session is a real Auth user, so the watch arms for all of them. ======*/
 const REVOKE_CHECK_MS = 120000; // 2 min — how fast a server-side revoke is caught
 let _revokeWatch = null;
 function startRevokeWatch() {
@@ -934,18 +723,8 @@ function stopRevokeWatch() {
 // authenticate by passcode) before the app queries Firestore. Seamless — no
 // re-login, nothing interrupted. Idempotent; does nothing if claims already set.
 async function ensureClaims() {
-  try {
-    if (!auth.currentUser) return;
-    const res = await auth.currentUser.getIdTokenResult();
-    if (res.claims && res.claims.role) return;            // already migrated
-    if (session && session.passcode) {
-      await httpsCallable(functions, 'login')({ kind: 'user', identifier: session.passcode });
-      await auth.currentUser.getIdToken(true);            // load claims into the token
-      console.info('[claims] backfilled on session restore');
-    }
-  } catch (e) {
-    console.warn('[claims] restore backfill failed (non-fatal pre-A5):', e?.code, e?.message);
-  }
+  // Step 6a: sessions are real Auth users whose claims are minted by login();
+  // there is no anonymous passcode session left to backfill.
 }
 
 // Seamless auto-login from an existing non-anonymous [DEFAULT] session (portal

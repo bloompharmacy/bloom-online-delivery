@@ -34,6 +34,8 @@ function rewrite(html) {
   return html
     .replace(/projectId: "bloom-online-delivery"/g, `projectId: "${PROJECT}"`)
     .replace(/import \{ getAuth,/g, "import { connectAuthEmulator, getAuth,")
+    .replace(/import \{ initializeAuth,/, "import { connectAuthEmulator, initializeAuth,")
+    .replace(/(const auth = initializeAuth\(app, \{[^}]*\}\);)/, "$1 connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });")
     .replace(/getFirestore, doc,/, "connectFirestoreEmulator, getFirestore, doc,")
     .replace(/import \{ getFunctions,/g, "import { connectFunctionsEmulator, getFunctions,")
     .replace(/(const auth\s*=\s*getAuth\(app\);)/, "$1 connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });")
@@ -126,15 +128,17 @@ async function seed() {
     const {ctx, page, errors} = await newPage(browser, {bloom_hs: {passcode: "9", username: "branch", store_id: "WN01", role: "staff"}, bloom_ho: [{order_id: "1"}]});
     await page.goto(ORIGIN + "handover.html");
     await ready(page, "handover.html");
-    ok(await visible(page, "#login-email") && await visible(page, "#btn-forgot"), "handover: email + forgot-password on the login screen");
+    ok(await visible(page, "#username-input") && await visible(page, "#btn-forgot") && !(await page.$("#login-email")), "handover: username + passcode login screen, no email login");
+    await page.fill("#username-input", "staff1");
     await page.fill("#passcode-input", "3333");
     await page.click("#unlock-btn");
-    ok(await waitFor(() => visible(page, "#main-app")), "handover: passcode login (passcode field) through login() opens the app");
+    ok(await waitFor(() => visible(page, "#main-app")), "handover: username + passcode login opens the app");
     let s = await ls(page);
     const hs = JSON.parse(s.bloom_os_hs || "{}");
     ok(hs.passcode === "u_staff" && hs.store_id === "Online" && hs.loginTs > 0, "handover: session uses resolved doc id, store 'Online', 60-min clock");
     const claims = await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); const t = await m.getAuth().currentUser.getIdTokenResult(); return t.claims; });
     ok(claims.role === "staff" && claims.passcode === "u_staff", "handover: token carries the minted claims");
+    ok(!(await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return m.getAuth().currentUser.isAnonymous; })), "handover: signed in as the user's own Auth identity (not anonymous)");
 
     // Shopify scan → handover path
     await page.fill("#order-id-input", "260136718");
@@ -155,35 +159,36 @@ async function seed() {
     ok(!s.bloom_os_hs && !!s.bloom_hs && !!s.bloom_ho, "handover logout: own session cleared, branch keys untouched");
     ok(await visible(page, "#login-screen"), "handover logout: back to login");
 
-    // Email login
-    await page.fill("#login-email", "staff1@bloom.test");
-    await page.fill("#login-password", "pass1234");
-    await page.click("#btn-login-email");
-    ok(await waitFor(() => visible(page, "#main-app")), "handover: email/password login opens the app");
-    s = await ls(page);
-    ok(JSON.parse(s.bloom_os_hs || "{}").auth_method === "email", "handover: email session recorded");
-    // reload: seamless restore
+    // Sign in again, then reload: seamless restore
+    await page.fill("#username-input", "staff1");
+    await page.fill("#passcode-input", "3333");
+    await page.click("#unlock-btn");
+    ok(await waitFor(() => visible(page, "#main-app")), "handover: second login works after logout");
     await page.reload();
-    ok(await waitFor(() => visible(page, "#main-app")), "handover: email session restores after reload");
+    ok(await waitFor(() => visible(page, "#main-app")), "handover: session restores after reload");
     ok(errors.length === 0, "handover: no page errors " + errors.join(" | "));
     await ctx.close();
   }
   {
-    // Enroll prompt for a passcode-only account
+    // Heartbeat: deactivate while logged in
     const {ctx, page} = await newPage(browser);
     await page.goto(ORIGIN + "handover.html");
     await ready(page, "handover.html");
+    await page.fill("#username-input", "noemail");
     await page.fill("#passcode-input", "5555");
     await page.click("#unlock-btn");
-    ok(await waitFor(() => page.evaluate(() => document.getElementById("enroll-overlay").classList.contains("show"))), "handover: passcode-only account is offered email enrollment");
-    await page.fill("#enroll-email", "noemail@bloom.test");
-    await page.fill("#enroll-password", "secret12");
-    await page.fill("#enroll-password2", "secret12");
-    await page.click("#enroll-save");
-    ok(await waitFor(async () => ((await db.doc("users/5555").get()).data() || {}).email === "noemail@bloom.test"), "handover: self-enroll binds the email");
-    // Heartbeat: deactivate while logged in
+    ok(await waitFor(() => visible(page, "#main-app")), "handover: account without email can still sign in");
     await db.doc("users/5555").set({status: "inactive"}, {merge: true});
     ok(await waitFor(() => visible(page, "#login-screen")), "handover: deactivation forces logout");
+    await db.doc("users/5555").set({status: "active"}, {merge: true});
+    await ctx.close();
+  }
+  {
+    // A pre-6a session cached on an anonymous user is discarded → login screen
+    const {ctx, page} = await newPage(browser, {bloom_os_hs: {passcode: "u_staff", username: "staff1", store_id: "Online", role: "staff", loginTs: Date.now(), auth_method: "passcode"}});
+    await page.goto(ORIGIN + "handover.html");
+    await ready(page, "handover.html");
+    ok(await visible(page, "#login-screen") && !(await ls(page)).bloom_os_hs, "handover: old anonymous passcode session discarded (sign in once)");
     await ctx.close();
   }
   {
@@ -191,6 +196,7 @@ async function seed() {
     const {ctx, page} = await newPage(browser);
     await page.goto(ORIGIN + "handover.html");
     await ready(page, "handover.html");
+    await page.fill("#username-input", "staff1");
     await page.fill("#passcode-input", "0000");
     await page.click("#unlock-btn");
     ok(await waitFor(() => visible(page, "#login-error")), "handover: wrong passcode shows an error");
@@ -233,10 +239,11 @@ async function seed() {
     const {ctx, page} = await newPage(browser);
     await page.goto(ORIGIN + "admin.html");
     await ready(page, "admin.html");
-    ok(await visible(page, "#login-email"), "admin: email login on the login screen");
+    ok(await visible(page, "#login-username") && !(await page.$("#login-email")), "admin: username + passcode login screen, no email login");
+    await page.fill("#login-username", "os.mgr");
     await page.fill("#login-passcode", "2222");
     await page.click("#btn-login");
-    ok(await waitFor(() => page.evaluate(() => document.getElementById("view-app").classList.contains("active"))), "admin: passcode login via login() opens the dashboard");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("view-app").classList.contains("active"))), "admin: username + passcode login opens the dashboard");
     const s = JSON.parse((await ls(page)).bloom_os_ms || "{}");
     ok(s.passcode === "2222" && s.role === "store_admin" && s.auth_method === "passcode", "admin: session stored under bloom_os_ms");
 
@@ -259,6 +266,17 @@ async function seed() {
     await page.waitForTimeout(800);
     const shown = await page.evaluate(() => document.body.innerText.includes("3333") || document.body.innerText.includes("u_staff\n"));
     ok(!shown, "admin: user passcodes are masked in the Users table");
+    // Add a user through the UI → saveUser (hashed passcode, no passcode on profile)
+    await page.click("#btn-add-user");
+    await page.fill("#user-username", "Mona.K");
+    await page.fill("#user-passcode", "864200");
+    await page.fill("#user-display", "Mona");
+    await page.fill("#user-email", "mona@bloom.test");
+    await page.click("#btn-save-user");
+    const mona = await waitFor(async () => !(await db.collection("users").where("username_lc", "==", "mona.k").get()).empty);
+    const mDoc = mona ? (await db.collection("users").where("username_lc", "==", "mona.k").get()).docs[0] : null;
+    ok(!!mDoc && !("passcode" in mDoc.data()) && mDoc.id !== "864200" && (await db.doc(`user_secrets/${mDoc.id}`).get()).exists, "admin: Add User goes through saveUser (hashed passcode, random id)");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("users-body").innerText.includes("Mona.K"))), "admin: new user listed");
     await ctx.close();
   }
   {
@@ -266,10 +284,10 @@ async function seed() {
     const {ctx, page} = await newPage(browser);
     await page.goto(ORIGIN + "admin.html");
     await ready(page, "admin.html");
-    await page.fill("#login-email", "sa@bloom.test");
-    await page.fill("#login-password", "pass1234");
-    await page.click("#btn-login-email");
-    ok(await waitFor(() => page.evaluate(() => document.getElementById("view-app").classList.contains("active"))), "admin: email login (super admin)");
+    await page.fill("#login-username", "sa");
+    await page.fill("#login-passcode", "1111");
+    await page.click("#btn-login");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("view-app").classList.contains("active"))), "admin: username + passcode login (super admin)");
     await page.evaluate(() => localStorage.setItem("bloom_os_ms", JSON.stringify({passcode: "2222", username: "os.mgr", store_id: "Online", role: "store_admin", email: "mgr@bloom.test", uid: "someone-else"})));
     await page.reload();
     ok(await waitFor(async () => JSON.parse((await ls(page)).bloom_os_ms || "{}").passcode === "1111"), "admin: stale cached session discarded, rebuilt for the signed-in user");
@@ -279,17 +297,19 @@ async function seed() {
   // ---------------- PORTAL (Bloom Online Manager) ----------------
   const BRANCH_KEYS = {bloom_ms: {passcode: "b1", store_id: "WN01"}, bloom_hs: {passcode: "b2", store_id: "WN01"}, bloomDeliveryAgent: {user: {agent_id: "B9"}}};
   const cardTitles = (p) => p.evaluate(() => [...document.querySelectorAll("#cards .card-title")].map((e) => e.textContent.trim()));
-  async function portalLogin(page, email) {
+  const PORTAL_USERS = {"mgr@bloom.test": ["os.mgr", "2222"], "staff1@bloom.test": ["staff1", "3333"]};
+  async function portalLogin(page, who) {
+    const [un, pc] = PORTAL_USERS[who];
     await page.goto(ORIGIN + "portal.html");
     await waitFor(() => visible(page, "#loginForm"));
-    await page.fill("#email", email);
-    await page.fill("#password", "pass1234");
+    await page.fill("#username", un);
+    await page.fill("#passcode", pc);
     await page.click("#signInBtn");
     return waitFor(() => visible(page, "#cards"));
   }
   {
     const {ctx, page, errors} = await newPage(browser, {...BRANCH_KEYS, bloom_os_hs: {passcode: "old", store_id: "Online"}, bloom_os_ms: {passcode: "old"}, bloom_os_agent: {user: {agent_id: "OLD"}}});
-    ok(await portalLogin(page, "mgr@bloom.test"), "portal: manager email login shows the apps");
+    ok(await portalLogin(page, "mgr@bloom.test"), "portal: manager username + passcode login shows the apps");
     ok(JSON.stringify(await cardTitles(page)) === JSON.stringify(["Online Delivery Manager", "Online Handover", "Online Delivery"]), "portal: store_admin sees all 3 online apps");
     const title = await page.title(); const body = await page.evaluate(() => document.body.innerText);
     ok(title.startsWith("Bloom Online Manager") && !/customer care/i.test(body), "portal: named Bloom Online Manager, no Customer Care");
@@ -319,16 +339,17 @@ async function seed() {
   }
   {
     const {ctx, page} = await newPage(browser);
-    ok(await portalLogin(page, "staff1@bloom.test"), "portal: staff email login");
+    ok(await portalLogin(page, "staff1@bloom.test"), "portal: staff username + passcode login");
     ok(JSON.stringify(await cardTitles(page)) === JSON.stringify(["Online Handover", "Online Delivery"]), "portal: staff sees Online Handover + Online Delivery only");
     await ctx.close();
   }
   {
     const {ctx, page} = await newPage(browser);
     await page.goto(ORIGIN + "portal.html");
-    await page.fill("#email", "mgr@bloom.test"); await page.fill("#password", "wrong-pass");
+    await waitFor(() => visible(page, "#loginForm"));
+    await page.fill("#username", "os.mgr"); await page.fill("#passcode", "0000");
     await page.click("#signInBtn");
-    ok(await waitFor(() => page.evaluate(() => /incorrect/i.test(document.getElementById("loginMsg").textContent))), "portal: wrong password rejected");
+    ok(await waitFor(() => page.evaluate(() => /incorrect/i.test(document.getElementById("loginMsg").textContent))), "portal: wrong passcode rejected");
     await ctx.close();
   }
   {
@@ -380,6 +401,55 @@ async function seed() {
     ok(!/customer care/i.test(navTxt), "admin: no Customer Care item in the sidebar");
     await page.click(".nav-item[data-external='portal']");
     ok(await waitFor(() => visible(page, "#cards")) && page.url().endsWith("portal.html"), "admin: Portal item returns to Bloom Online Manager");
+    await ctx.close();
+  }
+
+  // ---------------- PASSCODE RESET (Step 6a) ----------------
+  {
+    const {ctx, page} = await newPage(browser);
+    await page.goto(ORIGIN + "portal.html");
+    await waitFor(() => visible(page, "#loginForm"));
+    await page.click("#forgotBtn");
+    await page.fill("#resetEmail", "staff1@bloom.test");
+    await page.click("#sendResetBtn");
+    ok(await waitFor(() => page.evaluate(() => /reset link/i.test(document.getElementById("loginMsg").textContent))), "reset: portal sends the reset link (neutral message)");
+    const oob = await (await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT}/oobCodes`)).json();
+    const code = (oob.oobCodes || []).filter((o) => o.email === "staff1@bloom.test" && o.requestType === "EMAIL_SIGNIN").pop();
+    ok(!!code, "reset: Firebase email sign-in link generated for the account");
+    const linkApiKey = new URL(code.oobLink).searchParams.get("apiKey");
+    const resetUrl = ORIGIN + "reset-passcode.html?mode=signIn&oobCode=" + encodeURIComponent(code.oobCode) + "&apiKey=" + encodeURIComponent(linkApiKey);
+    await page.goto(resetUrl);
+    ok(await waitFor(() => visible(page, "#resetForm")) && (await page.evaluate(() => document.getElementById("sub").textContent)).includes("staff1@bloom.test"), "reset page: shows the remembered account email");
+    ok(!(await visible(page, "#emailField")), "reset page: email field hidden when the email is remembered");
+    await page.fill("#pc1", "4242"); await page.fill("#pc2", "4243");
+    await page.click("#saveBtn");
+    ok(await waitFor(() => page.evaluate(() => /do not match/.test(document.getElementById("msg").textContent))), "reset page: mismatched passcodes refused");
+    await page.fill("#pc1", "424242"); await page.fill("#pc2", "424242");
+    await page.click("#saveBtn");
+    ok(await waitFor(() => page.evaluate(() => /saved/i.test(document.getElementById("sub").textContent))), "reset page: new passcode saved");
+    ok((await page.evaluate(() => document.getElementById("msg").textContent)).includes("staff1"), "reset page: tells the user their username");
+    ok(!(await page.evaluate(() => localStorage.getItem("bloom_os_reset_email"))), "reset page: remembered email cleared after use");
+    {
+      // Opened on another device (no remembered email): asks for the email; a used link is refused.
+      const other = await newPage(browser);
+      await other.page.goto(resetUrl);
+      ok(await waitFor(() => visible(other.page, "#emailField")), "reset page: asks for the email when it is not remembered");
+      await other.page.fill("#resetEmail", "staff1@bloom.test");
+      await other.page.fill("#pc1", "515151"); await other.page.fill("#pc2", "515151");
+      await other.page.click("#saveBtn");
+      ok(await waitFor(() => other.page.evaluate(() => /expired or was already used/.test(document.getElementById("msg").textContent))), "reset page: a used link cannot be reused");
+      await other.ctx.close();
+    }
+    await page.goto(ORIGIN + "reset-passcode.html");
+    ok(await waitFor(() => page.evaluate(() => /not a valid passcode reset link/.test(document.getElementById("sub").textContent))), "reset page: a bare URL is rejected");
+    await page.goto(ORIGIN + "handover.html");
+    await ready(page, "handover.html");
+    await page.fill("#username-input", "staff1"); await page.fill("#passcode-input", "3333");
+    await page.click("#unlock-btn");
+    ok(await waitFor(() => visible(page, "#login-error")), "reset: old passcode no longer works");
+    await page.fill("#username-input", "staff1"); await page.fill("#passcode-input", "424242");
+    await page.click("#unlock-btn");
+    ok(await waitFor(() => visible(page, "#main-app")), "reset: new passcode signs in");
     await ctx.close();
   }
 

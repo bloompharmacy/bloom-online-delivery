@@ -55,6 +55,20 @@ import * as admin from "firebase-admin";
 // Modular refs: emulator's proxied admin SDK drops admin.firestore.FieldValue/
 // Timestamp; these work in both the emulator and production.
 import {FieldValue, Timestamp} from "firebase-admin/firestore";
+import {
+  ensureAuthIdentity, findUserByUsername, normUsername, userClaims,
+  verifyUserPasscode,
+} from "./userCredentials";
+
+/**
+ * Step 6a transition switch. true = a user may still sign in with the old
+ * passcode-only call ({kind:'user', identifier: passcode}, no secret), but ONLY
+ * while that account has no hashed passcode in /user_secrets yet. Once the
+ * migration (scripts/migrate-user-secrets.js --commit) has run, every account
+ * has a hash and this path is closed in practice. Flip to false in the cleanup
+ * step.
+ */
+const LEGACY_PASSCODE_ONLY = true;
 
 // NOTE: no admin.initializeApp() here — index.ts owns it. Firestore is resolved
 // lazily inside handlers so nothing runs before index.ts initializes the app.
@@ -65,6 +79,7 @@ const WINDOW_MS = 15 * 60 * 1000; // rolling failure window
 const LOCKOUT_MS = 15 * 60 * 1000; // how long a locked identifier stays locked
 
 type LoginKind = "user" | "agent";
+const USER_ROLES_SET = new Set(["staff", "store_admin", "super_admin"]);
 
 /**
  * Verify an agent's password against the SEPARATED credential store.
@@ -213,12 +228,39 @@ export const login = onCall({region: "europe-west1"}, async (req) => {
     throw new HttpsError("permission-denied", "Invalid credentials.");
   }
 
+  // ---- Step 6a: Username + Passcode → custom token for the user's own uid ----
+  if (kind === "user" && secret) {
+    const userKey = `user:${normUsername(identifier)}`;
+    await assertNotLockedOut(userKey);
+    const found = await findUserByUsername(identifier);
+    const okUser = !!found && (found.data.status || "active") === "active" &&
+      USER_ROLES_SET.has(String(found.data.role || "")) &&
+      await verifyUserPasscode(found.id, found.data, secret);
+    if (!okUser || !found) {
+      await recordFailure(userKey);
+      throw new HttpsError("permission-denied", "Invalid credentials.");
+    }
+    await clearFailures(userKey);
+    const ident = await ensureAuthIdentity(found.id, found.data, {disabled: false});
+    const token = await admin.auth().createCustomToken(ident.uid);
+    if (!found.data.username_lc && found.data.username) {
+      await admin.firestore().doc(`users/${found.id}`)
+        .set({username_lc: normUsername(found.data.username)}, {merge: true});
+    }
+    return {ok: true, token, uid: ident.uid, username: found.data.username || "",
+      ...userClaims(found.id, found.data)};
+  }
+
   const lockKey = `${kind}:${identifier}`;
   await assertNotLockedOut(lockKey);
 
   // Online store: a user's typed passcode may be the doc ID or a field value.
   let docId: string | null = identifier;
   if (kind === "user") docId = await resolveUserDocId(identifier);
+  if (kind === "user" && docId) {
+    const hashed = (await admin.firestore().doc(`user_secrets/${docId}`).get()).exists;
+    if (!LEGACY_PASSCODE_ONLY || hashed) docId = null; // must use username + passcode
+  }
 
   const snap = docId ?
     await admin.firestore()

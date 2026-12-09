@@ -41,8 +41,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   const vis = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== 'none'; }, sel);
 
   // Handover
-  const onlineHS = { passcode: '1', username: 'os.user', store_id: 'Online', role: 'staff' };
-  const branchHS = { passcode: '2', username: 'br.user', store_id: 'WN01', role: 'staff' };
+  const onlineHS = { passcode: '1', username: 'os.user', store_id: 'Online', role: 'staff', uid: 'stub-user' };
+  const branchHS = { passcode: '2', username: 'br.user', store_id: 'WN01', role: 'staff', uid: 'stub-user' };
   const staged = [{ order_id: '260136718', zone_id: 'Haram', zone_name: 'Haram' }];
   await run('handover.html', { bloom_hs: onlineHS, bloom_ho: staged }, async p => {
     const s = await ls(p);
@@ -75,12 +75,12 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     ok(!s.bloom_os_agent && !s.bloom_os_agent_qa, 'delivery: branch driver NOT adopted');
   });
   // Admin
-  await run('admin.html', { bloom_ms: { passcode: '1', username: 'os.mgr', store_id: 'Online', role: 'store_admin' }, bloom_rc_zones: { ts: now, data: [] } }, async p => {
+  await run('admin.html', { bloom_ms: { passcode: '1', username: 'os.mgr', store_id: 'Online', role: 'store_admin', uid: 'stub-user' }, bloom_rc_zones: { ts: now, data: [] } }, async p => {
     const s = await ls(p);
     ok(JSON.parse(s.bloom_os_ms || 'null')?.username === 'os.mgr', 'admin: legacy Online session adopted');
     ok(!!s.bloom_ms && !!s.bloom_rc_zones, 'admin: legacy keys left untouched');
   }, { role: 'store_admin', status: 'active', store_id: 'Online' });
-  await run('admin.html', { bloom_ms: { passcode: '3', username: 'br.mgr', store_id: 'WN01', role: 'store_admin' } }, async p => {
+  await run('admin.html', { bloom_ms: { passcode: '3', username: 'br.mgr', store_id: 'WN01', role: 'store_admin', uid: 'stub-user' } }, async p => {
     const s = await ls(p);
     ok(!s.bloom_os_ms, 'admin: branch manager session NOT adopted');
     ok(Object.keys(s).every(k => !k.startsWith('bloom_rc_') || k === 'bloom_rc_zones'), 'admin: writes no un-prefixed cache keys');
