@@ -383,7 +383,7 @@
              style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
       <button class="btn-login" id="btn-send-reset" style="margin-top:6px">Email me a reset link</button>
     </div>
-    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.4 (settlements report + deferral approvals + Reassigned)</span></div>
+    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.5 (payout paging + missing-price guard, settlements report)</span></div>
   </div>
 </div>
 
@@ -409,7 +409,7 @@
     <a class="nav-item active" data-tab="dashboard" href="#/dashboard"><span class="ico">📊</span> Dashboard</a>
     <a class="nav-item" data-tab="orders" href="#/orders"><span class="ico">📦</span> Orders</a>
     <a class="nav-item" data-tab="transfers" href="#/transfers"><span class="ico">🔄</span> Transfers</a>
-    <a class="nav-item" data-tab="settlements" href="#/settlements"><span class="ico">💵</span> Settlements · تسويات الحساب</a>
+    <a class="nav-item" data-tab="settlements" href="#/settlements"><span class="ico">💵</span> Settlements</a>
     <div class="nav-section">Analytics</div>
     <a class="nav-item" data-tab="analytics" href="#/analytics"><span class="ico">📈</span> Analytics</a>
     <a class="nav-item" data-tab="reports" href="#/reports"><span class="ico">📄</span> Reports</a>
@@ -1242,7 +1242,7 @@
        the row is de-duplicated under "Pending Approval" only.
      - super_admin sees everything across the system.
    =========================================================== */
-console.log('[Bloom Admin] Build: 2026-12-09 — v2.4 (settlements report + deferral approvals + Reassigned status)');
+console.log('[Bloom Admin] Build: 2026-12-09 — v2.5 (payout paging + missing-price guard, settlements report)');
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, signOut,
@@ -2066,7 +2066,7 @@ async function activateTab(name) {
   $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.tab === name));
   $$('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-'+name));
   const titleMap = {
-    dashboard:'Dashboard', orders:'Orders', transfers:'Transfers', settlements:'Settlements · تسويات الحساب',
+    dashboard:'Dashboard', orders:'Orders', transfers:'Transfers', settlements:'Settlements',
     analytics:'Analytics', reports:'Reports', users:'Users',
     agents:'Drivers', zones:'Zones', branches:'Branches', audit:'Audit Log',
     payout:'Shipping Payout Matrix'
@@ -2934,6 +2934,24 @@ async function decideDeferral(key, approve, btn) {
     showToast('Could not save: ' + (e?.message || 'error'), 'error');
   }
   loadPendingDeferralsPanel().catch(e => console.warn('[dash-df refresh]', e));
+}
+
+// Reads EVERY doc matching the filters, 500 at a time. A plain limit(N) with
+// no ordering returns an arbitrary N once a driver's history grows past N,
+// which silently drops recent orders from totals. maxPages is a safety stop.
+async function fetchAllDocs(coll, constraints, pageSize = 500, maxPages = 40) {
+  const out = []; let last = null;
+  for (let i = 0; i < maxPages; i++) {
+    const parts = [collection(db, coll), ...constraints];
+    if (last) parts.push(startAfter(last));
+    parts.push(limit(pageSize));
+    const snap = await getDocs(query(...parts));
+    out.push(...snap.docs);
+    if (snap.size < pageSize) return out;
+    last = snap.docs[snap.docs.length - 1];
+  }
+  console.warn('[fetchAllDocs] stopped at', out.length, 'docs in', coll);
+  return out;
 }
 
 /* ===================== Settlements & Deferrals report (تسويات الحساب) ===================== */
@@ -5829,13 +5847,11 @@ async function loadPayoutOrders() {
     }
 
     // Fetch all delivery_confirm docs for this driver with status "Delivered"
-    const q = query(
-      collection(db, 'delivery_confirm'),
-      where('agent_id', '==', driverId),
-      where('status',   '==', 'Delivered'),
-      limit(500)
-    );
-    const snap = await getDocs(q);
+    // Every Delivered confirm for this driver, paged (a bare limit(500) with no
+    // order could drop the selected period's orders once history passes 500).
+    const snap = { docs: await fetchAllDocs('delivery_confirm',
+      [where('agent_id', '==', driverId), where('status', '==', 'Delivered')]) };
+    snap.empty = snap.docs.length === 0;
 
     if (snap.empty) {
       $('#payout-status').textContent = 'No delivered orders found for this driver.';
@@ -6114,11 +6130,15 @@ function recomputeRowFee(idx) {
   // Base fee comes from the matrix / selfFee lookup; final fee adds the per-row Extra Fees
   const baseFee  = parseFloat(priceValue) || 0;
   const extraFee = parseFloat(row.extraFees) || 0;
+  // No matrix / selfFee price found → never save a silent 0 EGP trip.
+  row.priceMissing = (priceValue == null || isNaN(parseFloat(priceValue)));
   row.baseFee = baseFee;
   row.fee     = baseFee + extraFee;
 
   if (cell) {
-    if (baseFee === 0 && extraFee === 0) {
+    if (row.priceMissing) {
+      cell.textContent = '⚠ No price for ' + row.from_zone + ' → ' + row.to_zone;
+    } else if (baseFee === 0 && extraFee === 0) {
       cell.textContent = '0.00 EGP';
     } else {
       // Show breakdown when extras are non-zero, e.g. "374.00 + 25.00 = 399.00 EGP"
@@ -6153,6 +6173,10 @@ async function savePayoutRow(idx) {
 
   // Recompute the row's fee one last time before committing (defensive)
   recomputeRowFee(idx);
+  if (row.priceMissing) {
+    showToast('No matrix price for ' + row.from_zone + ' → ' + row.to_zone + '. Fix the Payout Matrix first.', 'warning', 5000);
+    return;
+  }
 
   const payoutDocId = _payoutDriverId + '_' + row.docKey;
   showLoader(row.saved ? 'Updating row...' : 'Saving row...');
@@ -6208,12 +6232,16 @@ async function savePayoutAllPending() {
 
   // Build the eligible set (snapshot now — array might mutate during the loop)
   const eligible = [];
+  let missing = 0;
   _payoutRows.forEach((r, idx) => {
     if (r.saved) return;                              // skip already-saved
     if (!r.from_zone || !r.to_zone) return;           // skip incomplete
+    recomputeRowFee(idx);
+    if (r.priceMissing) { missing++; return; }        // never save a silent 0
     eligible.push({ row: r, idx });
   });
 
+  if (missing) showToast(missing + ' row(s) skipped: no matrix price for their zones', 'warning', 5000);
   if (eligible.length === 0) {
     showToast('No pending rows ready to save (incomplete rows are skipped)', 'info');
     return;

@@ -65,7 +65,16 @@ service cloud.firestore {
                   || (isAgent() && (resource == null || resource.data.agent_id == myAgentId()));
       allow list: if isStaff()
                   || (isAgent() && resource.data.agent_id == myAgentId());
-      allow create: if isAgent() && request.resource.data.agent_id == myAgentId();
+      // A driver's confirmation may not pre-set anything the desk or a manager
+      // decides (settlement, deferral, return approval).
+      allow create: if isAgent() && request.resource.data.agent_id == myAgentId()
+                    && !request.resource.data.keys().hasAny(['settlement_status', 'settled_at', 'settled_by',
+                         'settlement_id', 'settled', 'deferral_status', 'deferred_since', 'deferral_decided_by',
+                         'deferral_decided_at', 'originalPaymentMethod', 'settledPaymentMethod', 'paymentMethodChanged',
+                         'return_approved_by_name', 'fee_override'])
+                    && request.resource.data.get('return_approval_status', 'Pending') == 'Pending'
+                    && request.resource.data.get('fee_finalized', false) == false
+                    && request.resource.data.get('return_approved_by', null) == null;
       // Settlement (handover desk = staff): may settle money and REQUEST a
       // deferral, never approve one (approval is manager-only, admin app).
       // Drivers may only flip their own cash_settled tick, and only while

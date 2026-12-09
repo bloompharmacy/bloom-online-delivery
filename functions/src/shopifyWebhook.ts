@@ -176,6 +176,17 @@ async function handleUpdate(db: Firestore, payload: Payload): Promise<void> {
   const addr = payload.shipping_address || payload.billing_address || {};
   await orderRef.update({
     "customer.phone": payload.customer?.phone || snap.data()?.customer?.phone || "",
+    // Edited orders (items removed/added, address or name corrected) must not
+    // keep the original total: the driver collects and payout reads this.
+    "customer.firstName": payload.customer?.first_name || addr.first_name || snap.data()?.customer?.firstName || "",
+    "customer.lastName": payload.customer?.last_name || addr.last_name || snap.data()?.customer?.lastName || "",
+    "orderTotal": payload.total_price || snap.data()?.orderTotal || "0.00",
+    "lineItems": Array.isArray(payload.line_items) ? payload.line_items.map((item: Payload) => ({
+      title: item.title, quantity: item.quantity, price: item.price, sku: item.sku || null,
+    })) : (snap.data()?.lineItems || []),
+    "fulfillmentStatus": payload.fulfillment_status || null,
+    "shippingAddress.city": addr.city || snap.data()?.shippingAddress?.city || "",
+    "shippingAddress.province": addr.province || null,
     "shippingAddress.address1": addr.address1 || "",
     "shippingAddress.address2": addr.address2 || null,
     "shippingAddress.phone": addr.phone || null,

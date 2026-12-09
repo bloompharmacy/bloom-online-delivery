@@ -100,6 +100,11 @@ async function waitWarm() {
   ok(await post("orders/updated", order(7000000000002, "#B260163492", {payment_gateway_names: ["valU"]})) === 200 &&
      JSON.stringify((await db.doc("orders/7000000000002").get()).data().paymentGatewayNames) === JSON.stringify(["valU"]), "update refreshes paymentGatewayNames (fills older orders)");
   ok(u.status === "pending" && u.shippingAddress.city === "Cairo", "update leaves status + other address fields");
+  ok(await post("orders/updated", order(7000000000002, "#B260163492", {total_price: "199.50", fulfillment_status: "fulfilled",
+    line_items: [{title: "Only item left", quantity: 1, price: "199.50", sku: "SKU9"}], customer: {first_name: "Mona", last_name: "Edited", phone: "0111"}})) === 200, "edited order → 200");
+  const e2 = (await db.doc("orders/7000000000002").get()).data();
+  ok(e2.orderTotal === "199.50" && e2.fulfillmentStatus === "fulfilled" && e2.lineItems.length === 1 && e2.lineItems[0].sku === "SKU9" &&
+     e2.customer.firstName === "Mona" && e2.customer.lastName === "Edited" && e2.status === "pending", "update refreshes total, items, fulfillment + name (status untouched)");
   ok(await post("orders/updated", order(7000000000003, "#B260163493")) === 200, "update for a missed order → 200");
   ok((await db.doc("orders/7000000000003").get()).exists, "missed order is created from the update webhook (recovery path)");
 

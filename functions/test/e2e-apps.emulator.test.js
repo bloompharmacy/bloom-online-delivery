@@ -1071,6 +1071,69 @@ async function loadRules() {
     }
   }
 
+  // ---------------- PAYOUT MATRIX (agent_payout) ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    await db.doc("agents/DRV4").set({agent_id: "DRV4", name: "Driver Four", store_id: "Online", status: "active"});
+    await db.doc("deliveryAreas/PA1").set({areaId: "PA1", name: "Pay Area 1", selfFee: 30, isActive: true, sortOrder: 1});
+    await db.doc("deliveryAreas/PA2").set({areaId: "PA2", name: "Pay Area 2", selfFee: 40, isActive: true, sortOrder: 2});
+    await db.doc("deliveryAreas/PA3").set({areaId: "PA3", name: "Pay Area 3", selfFee: 0, isActive: true, sortOrder: 3});
+    const prevMatrix = (await db.doc("config/shippingMatrix").get()).data() || null;
+    await db.doc("config/shippingMatrix").set({matrix: {PA1: {PA2: 55, PA1: 0}, PA2: {PA1: 55}}});
+    // 520 older delivered orders: the period's orders must still load (paging, not a 500 cap)
+    for (let b = 0; b < 2; b++) {
+      const batch = db.batch();
+      for (let i = 0; i < 260; i++) {
+        const id = String(260170000 + b * 260 + i);
+        batch.set(db.doc(`delivery_confirm/${id}_2026-01-01`), {order_id: id, agent_id: "DRV4", store_id: "Online", status: "Delivered", amount_collected: 10, confirm_ts: T});
+      }
+      await batch.commit();
+    }
+    for (const [id, st] of [["260179901", "Delivered"], ["260179902", "Delivered"], ["260179903", "Delivered"]]) {
+      await db.doc(`delivery_confirm/${id}_${today}`).set({order_id: id, agent_id: "DRV4", store_id: "Online", status: st, amount_collected: 100, confirm_ts: T});
+      await db.doc(`handover_log/${id}_${today}`).set({order_id: id, agent_id: "DRV4", store_id: "Online", status: st, zone_name: "Z", handover_ts: T});
+    }
+    const P = await newPage(browser);
+    await P.page.goto(ORIGIN + "admin.html");
+    await ready(P.page, "admin.html");
+    await P.page.fill("#login-username", "os.mgr"); await P.page.fill("#login-passcode", "2222");
+    await P.page.click("#btn-login");
+    await waitFor(() => P.page.evaluate(() => document.getElementById("view-app").classList.contains("active")));
+    await P.page.evaluate(() => { location.hash = "#/payout"; });
+    await waitFor(() => P.page.evaluate(() => [...document.querySelectorAll("#payout-driver-select option")].some((o) => o.value === "DRV4")));
+    await P.page.selectOption("#payout-driver-select", "DRV4");
+    await P.page.fill("#payout-date-from", today); await P.page.fill("#payout-date-to", today);
+    await P.page.click("#btn-payout-load");
+    ok(await waitFor(() => P.page.evaluate(() => document.querySelectorAll("#payout-body .payout-from").length === 3), 40000),
+      "payout: today's 3 delivered orders load even with 520+ older ones (paged)");
+    const idxOf = (id) => P.page.evaluate((oid) => { const tr = [...document.querySelectorAll("#payout-body tr")].find((t) => t.innerText.includes(oid)); return tr ? tr.querySelector(".payout-from").dataset.idx : null; }, id);
+    const setRow = async (id, from, to) => { const i = await idxOf(id); await P.page.selectOption(`.payout-from[data-idx="${i}"]`, from); await P.page.selectOption(`.payout-to[data-idx="${i}"]`, to); return i; };
+    const fee = (i) => P.page.evaluate((x) => document.getElementById("payout-fee-" + x).textContent, i);
+    const i1 = await setRow("260179901", "PA1", "PA2");
+    ok(await fee(i1) === "55.00 EGP", "payout: cross-zone price from the matrix (55)");
+    const i2 = await setRow("260179902", "PA1", "PA1");
+    await P.page.fill(`.payout-extra[data-idx="${i2}"]`, "5");
+    ok(await fee(i2) === "30.00 + 5.00 = 35.00 EGP", "payout: same-zone selfFee + extra fee (30 + 5)");
+    const i3 = await setRow("260179903", "PA1", "PA3");
+    ok(/No price for PA1 → PA3/.test(await fee(i3)), "payout: missing matrix price is flagged, not shown as 0");
+    ok(/Total Shipping Fees: 90\.00 EGP/.test(await P.page.evaluate(() => document.getElementById("payout-total-row").textContent)), "payout: total = 55 + 35");
+    await P.page.click(`.payout-row-save[data-idx="${i3}"]`);
+    await P.page.waitForTimeout(800);
+    ok(!(await db.doc(`agent_payout/DRV4_260179903_${today}`).get()).exists, "payout: row with no matrix price is NOT saved");
+    await P.page.click("#btn-payout-save-all");
+    ok(await waitFor(async () => (await db.doc(`agent_payout/DRV4_260179902_${today}`).get()).exists), "payout: Save All saves priced rows");
+    const p1 = (await db.doc(`agent_payout/DRV4_260179901_${today}`).get()).data() || {};
+    const p2 = (await db.doc(`agent_payout/DRV4_260179902_${today}`).get()).data() || {};
+    ok(p1.shipping_fee === 55 && p1.base_fee === 55 && p1.extra_fees === 0 && p1.from_zone === "PA1" && p1.to_zone === "PA2" && p1.date === today && p1.agent_id === "DRV4" && p1.store_id === "Online",
+      "payout: agent_payout row 1 = 55 (base 55, extra 0) " + JSON.stringify({f: p1.shipping_fee, b: p1.base_fee}));
+    ok(p2.shipping_fee === 35 && p2.base_fee === 30 && p2.extra_fees === 5, "payout: agent_payout row 2 = 35 (base 30 + extra 5)");
+    ok(!(await db.doc(`agent_payout/DRV4_260179903_${today}`).get()).exists, "payout: Save All skips the row with no price");
+    ok(P.errors.length === 0, "payout: no page errors " + P.errors.join(" | "));
+    await P.ctx.close();
+    if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
+  }
+
   // ---------------- PASSCODE RESET (Step 6a) ----------------
   {
     const {ctx, page} = await newPage(browser);
