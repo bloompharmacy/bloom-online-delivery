@@ -107,6 +107,15 @@
     .content { padding:22px; max-width:100%; min-width:0; overflow-x:clip; }
 
     .tab-panel { display:none; animation:fadeIn .15s; }
+    .sr-row { cursor:pointer; }
+    .sr-row:hover td { background:var(--bg, #f9fafb); }
+    .sr-detail td { background:#fafafa; padding:0 !important; }
+    .sr-detail table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    .sr-detail th, .sr-detail td.c { padding:6px 12px; border-bottom:1px solid #eee; text-align:left; }
+    .sr-detail tr.dim td.c { opacity:.45; }
+    .sr-chg { display:inline-block; font-size:11px; font-weight:700; color:#92400e; background:#fef3c7; border-radius:10px; padding:2px 8px; }
+    .sr-def { display:inline-block; font-size:11px; font-weight:700; color:#5b21b6; background:#ede9fe; border-radius:10px; padding:2px 8px; }
+    .sr-bd { font-size:12px; color:var(--muted, #6b7280); }
     .tab-panel.active { display:block; }
     @keyframes fadeIn { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
 
@@ -374,7 +383,7 @@
              style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
       <button class="btn-login" id="btn-send-reset" style="margin-top:6px">Email me a reset link</button>
     </div>
-    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.3 (settlement deferral approvals + Reassigned + exact-case branch codes)</span></div>
+    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.4 (settlements report + deferral approvals + Reassigned)</span></div>
   </div>
 </div>
 
@@ -400,6 +409,7 @@
     <a class="nav-item active" data-tab="dashboard" href="#/dashboard"><span class="ico">📊</span> Dashboard</a>
     <a class="nav-item" data-tab="orders" href="#/orders"><span class="ico">📦</span> Orders</a>
     <a class="nav-item" data-tab="transfers" href="#/transfers"><span class="ico">🔄</span> Transfers</a>
+    <a class="nav-item" data-tab="settlements" href="#/settlements"><span class="ico">💵</span> Settlements · تسويات الحساب</a>
     <div class="nav-section">Analytics</div>
     <a class="nav-item" data-tab="analytics" href="#/analytics"><span class="ico">📈</span> Analytics</a>
     <a class="nav-item" data-tab="reports" href="#/reports"><span class="ico">📄</span> Reports</a>
@@ -668,6 +678,84 @@
               <table class="data" id="transfers-movement-table">
                 <thead><tr><th>From</th><th>To</th><th>Items</th><th>Driver</th><th>Driver's Branch</th><th>Status</th><th>Value (EGP)</th><th>Created</th><th style="text-align:center;">Actions</th></tr></thead>
                 <tbody id="transfers-movement-body"><tr><td colspan="9" class="empty-state">No movements</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SETTLEMENTS & DEFERRALS REPORT TAB (تسويات الحساب) -->
+      <div id="tab-settlements" class="tab-panel">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Settlements &amp; Deferrals · تسويات الحساب</div>
+              <div class="panel-sub">Money drivers handed over at the Handover desk, payment-method changes made at settlement, and orders whose settlement is still deferred.</div>
+            </div>
+          </div>
+          <div class="filter-bar">
+            <div class="filter-field"><label>Driver</label><select class="filter-input" id="sr-agent"><option value="">All drivers</option></select></div>
+            <div class="filter-field"><label>From date</label><input type="date" class="filter-input" id="sr-from"></div>
+            <div class="filter-field"><label>To date</label><input type="date" class="filter-input" id="sr-to"></div>
+            <div class="filter-field"><label>Payment method</label>
+              <select class="filter-input" id="sr-method"><option value="">All</option></select>
+            </div>
+            <div class="filter-field"><label>View</label>
+              <select class="filter-input" id="sr-view">
+                <option value="all">All</option>
+                <option value="completed">Completed settlements · التقفيلات</option>
+                <option value="deferred">Currently deferred · المؤجل</option>
+                <option value="after_deferral">Settled after deferral</option>
+                <option value="changed">Payment method changed · تم تغيير وسيلة الدفع</option>
+              </select>
+            </div>
+          </div>
+          <div class="filter-actions">
+            <button class="btn btn-primary btn-sm" id="btn-sr-search">🔍 Search</button>
+            <button class="btn btn-outline btn-sm" id="btn-sr-reset">✕ Reset</button>
+            <button class="btn btn-outline btn-sm" id="btn-sr-csv">⬇ CSV</button>
+            <button class="btn btn-outline btn-sm" id="btn-sr-xlsx">⬇ Excel</button>
+          </div>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi"><span class="kpi-ico">💵</span><div class="kpi-label">Total Settled</div><div class="kpi-value bloom" id="sr-kpi-total">—</div><div class="kpi-sub" id="sr-kpi-count">—</div></div>
+          <div class="kpi"><span class="kpi-ico">🔁</span><div class="kpi-label">Method Changed</div><div class="kpi-value warning" id="sr-kpi-changed">—</div><div class="kpi-sub">orders changed at settlement</div></div>
+          <div class="kpi"><span class="kpi-ico">⏸</span><div class="kpi-label">Open Deferred</div><div class="kpi-value error" id="sr-kpi-deferred">—</div><div class="kpi-sub" id="sr-kpi-deferred-amt">—</div></div>
+        </div>
+        <div class="panel" id="sr-breakdown-panel">
+          <div class="panel-head"><div><div class="panel-title" style="font-size:15px;">By settled payment method</div></div></div>
+          <div class="table-wrap"><div class="table-scroll">
+            <table class="data" id="sr-breakdown"><thead><tr><th>Payment method</th><th>Orders</th><th>EGP</th></tr></thead><tbody id="sr-breakdown-body"></tbody></table>
+          </div></div>
+        </div>
+        <div class="panel" id="sr-settlements-panel" style="padding:0;">
+          <div class="panel-head" style="padding:14px 18px;">
+            <div>
+              <div class="panel-title" style="font-size:15px;">✅ Completed settlements · التقفيلات <span class="badge b-active" id="sr-settlements-count" style="margin-left:8px;">0</span></div>
+              <div class="panel-sub">Click a settlement to see its orders.</div>
+            </div>
+          </div>
+          <div class="table-wrap" style="border-radius:0 0 var(--radius) var(--radius);border:none;">
+            <div class="table-scroll">
+              <table class="data" id="sr-settlements-table">
+                <thead><tr><th>Settled</th><th>Driver</th><th>Settled By</th><th>Orders</th><th>Payment methods</th><th>Total (EGP)</th></tr></thead>
+                <tbody id="sr-settlements-body"><tr><td colspan="6" class="empty-state">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="panel" id="sr-deferred-panel" style="padding:0;margin-top:14px;">
+          <div class="panel-head" style="padding:14px 18px;">
+            <div>
+              <div class="panel-title" style="font-size:15px;">⏸ Currently deferred · المؤجل حالياً <span class="badge b-pending" id="sr-deferred-count" style="margin-left:8px;">0</span></div>
+              <div class="panel-sub">Approved deferrals not settled yet, from any date. Driver and payment-method filters apply.</div>
+            </div>
+          </div>
+          <div class="table-wrap" style="border-radius:0 0 var(--radius) var(--radius);border:none;">
+            <div class="table-scroll">
+              <table class="data" id="sr-deferred-table">
+                <thead><tr><th>Order</th><th>Driver</th><th>Amount (EGP)</th><th>Payment</th><th>Reason</th><th>Approved By</th><th>Deferred</th></tr></thead>
+                <tbody id="sr-deferred-body"><tr><td colspan="7" class="empty-state">Loading...</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -1154,7 +1242,7 @@
        the row is de-duplicated under "Pending Approval" only.
      - super_admin sees everything across the system.
    =========================================================== */
-console.log('[Bloom Admin] Build: 2026-12-09 — v2.3 (settlement deferral approvals + Reassigned status + exact-case branch codes)');
+console.log('[Bloom Admin] Build: 2026-12-09 — v2.4 (settlements report + deferral approvals + Reassigned status)');
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, signOut,
@@ -1978,7 +2066,7 @@ async function activateTab(name) {
   $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.tab === name));
   $$('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-'+name));
   const titleMap = {
-    dashboard:'Dashboard', orders:'Orders', transfers:'Transfers',
+    dashboard:'Dashboard', orders:'Orders', transfers:'Transfers', settlements:'Settlements · تسويات الحساب',
     analytics:'Analytics', reports:'Reports', users:'Users',
     agents:'Drivers', zones:'Zones', branches:'Branches', audit:'Audit Log',
     payout:'Shipping Payout Matrix'
@@ -1990,6 +2078,7 @@ async function activateTab(name) {
   if (name === 'dashboard')   await loadDashboard('today');
   if (name === 'orders')      await runOrdersSearch();
   if (name === 'transfers')   await loadTransfers();
+  if (name === 'settlements') await loadSettlementsReport();
   if (name === 'analytics')   await loadAnalytics('week');
   if (name === 'reports')     { /* generation on demand */ }
   if (name === 'users')       renderUsersTab();
@@ -2005,7 +2094,7 @@ async function activateTab(name) {
 // losing their place, and use Back/Forward. activateTab() stays the single
 // switch point (lazy-loading intact); the router only drives it. The Portal
 // link (data-external) is not routed.
-const ROUTABLE_TABS = ['dashboard','orders','transfers','analytics','reports','users','agents','zones','branches','audit','payout'];
+const ROUTABLE_TABS = ['dashboard','orders','transfers','settlements','analytics','reports','users','agents','zones','branches','audit','payout'];
 
 function tabFromHash() {
   const m = (location.hash || '').match(/^#\/([a-z]+)/i);
@@ -2845,6 +2934,190 @@ async function decideDeferral(key, approve, btn) {
     showToast('Could not save: ' + (e?.message || 'error'), 'error');
   }
   loadPendingDeferralsPanel().catch(e => console.warn('[dash-df refresh]', e));
+}
+
+/* ===================== Settlements & Deferrals report (تسويات الحساب) ===================== */
+/**
+ * Read-only audit of the Handover desk's Settlement tab.
+ *   settlements/{id}         one doc per money handover; `orders[]` holds each
+ *                            order's original vs settled payment method (PR 21).
+ *                            Older docs (PR 20) have only order_keys → the
+ *                            confirms are read to fill in the per-order rows.
+ *   delivery_confirm         settlement_status 'deferred' = open deferral.
+ * Date range applies to settled_at. Open deferrals are shown from any date.
+ * store_admin sees only drivers of their own store.
+ */
+const SR_METHODS = {
+  'Cash': 'Cash · كاش', 'Partial Cash': 'Partial cash · جزء نقدي', 'Visa': 'Credit card on delivery · فيزا',
+  'Online': 'Paid / Online · أونلاين', 'InstaPay': 'InstaPay · انستا باي', 'E-wallet': 'E-wallet · محفظة',
+  'Bank Points': 'Bank points · نقاط بنك',
+};
+const SR_AR = { 'Cash': 'كاش', 'Partial Cash': 'جزء نقدي', 'Visa': 'فيزا', 'Online': 'أونلاين',
+  'InstaPay': 'انستا باي', 'E-wallet': 'محفظة', 'Bank Points': 'نقاط بنك' };
+let _sr = { settlements: [], deferred: [], orders: [], open: new Set(), inited: false };
+const srMoney = n => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const srDays = ts => { const d = ts?.toDate ? ts.toDate() : null; return d ? Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000)) : 0; };
+const srAgentName = id => _agentsMap?.[id]?.name || id || '—';
+
+function initSettlementsReportFilters() {
+  if (_sr.inited) return;
+  _sr.inited = true;
+  const isSA = session.role === 'super_admin';
+  const agents = (isSA ? _agentsList : _agentsList.filter(a => a.store_id === session.store_id))
+    .slice().sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
+  $('#sr-agent').innerHTML = '<option value="">All drivers</option>' +
+    agents.map(a => `<option value="${escapeHtml(a.agent_id || a.id)}">${escapeHtml(a.name || a.id)}</option>`).join('');
+  $('#sr-method').innerHTML = '<option value="">All</option>' +
+    Object.keys(SR_METHODS).map(m => `<option value="${escapeHtml(m)}">${escapeHtml(SR_METHODS[m])}</option>`).join('');
+  srResetDates();
+}
+function srResetDates() {
+  const to = new Date(); const from = new Date(); from.setDate(from.getDate() - 6);
+  $('#sr-from').value = localDateStr(from); $('#sr-to').value = localDateStr(to);
+}
+
+function srInScope(agentId, storeId) {
+  if (session.role === 'super_admin') return true;
+  const st = _agentsMap?.[agentId]?.store_id || storeId;
+  return st === session.store_id;
+}
+
+async function loadSettlementsReport() {
+  initSettlementsReportFilters();
+  showLoader('Loading settlements...');
+  try {
+    const fromStr = $('#sr-from').value, toStr = $('#sr-to').value;
+    const from = fromStr ? new Date(fromStr + 'T00:00:00') : new Date(0);
+    const to   = toStr ? new Date(toStr + 'T23:59:59.999') : new Date(8640000000000000);
+    const [stSnap, dfSnap] = await Promise.all([
+      getDocs(query(collection(db, 'settlements'), where('settled_at', '>=', Timestamp.fromDate(from)),
+        where('settled_at', '<=', Timestamp.fromDate(to)), orderBy('settled_at', 'desc'), limit(1000))),
+      getDocs(query(collection(db, 'delivery_confirm'), where('settlement_status', '==', 'deferred'), limit(1000))),
+    ]);
+    const settlements = stSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(s => srInScope(s.agent_id, s.store_id));
+    // PR 20 settlements carry only order_keys: read their confirms once.
+    const legacy = settlements.filter(s => !Array.isArray(s.orders) && Array.isArray(s.order_keys));
+    if (legacy.length) {
+      const keys = [...new Set(legacy.flatMap(s => s.order_keys))];
+      const docs = await Promise.all(keys.map(k => getDoc(doc(db, 'delivery_confirm', k)).catch(() => null)));
+      const byKey = {}; docs.forEach((d, i) => { if (d && d.exists()) byKey[keys[i]] = d.data(); });
+      legacy.forEach(s => {
+        const deferredSet = new Set(s.deferred_included || []);
+        s.orders = s.order_keys.map(k => {
+          const c = byKey[k] || {};
+          const orig = c.originalPaymentMethod || c.payment_method || 'Cash';
+          const settled = c.settledPaymentMethod || orig;
+          return { key: k, order_id: c.order_id || k.split('_')[0], amount: Number(c.amount_collected) || 0,
+            originalPaymentMethod: orig, settledPaymentMethod: settled, paymentMethodChanged: settled !== orig,
+            wasDeferred: deferredSet.has(k), deferral_note: c.deferral_note || '', deferral_decided_by: c.deferral_decided_by || '' };
+        });
+      });
+    }
+    _sr.settlements = settlements;
+    _sr.deferred = dfSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => srInScope(c.agent_id, c.store_id));
+    renderSettlementsReport();
+    hideLoader();
+  } catch (e) {
+    hideLoader();
+    console.error('[settlements report]', e);
+    showToast('Settlements load failed: ' + (e?.message || 'error'), 'error');
+  }
+}
+
+function srFiltered() {
+  const agent = $('#sr-agent').value, method = $('#sr-method').value, view = $('#sr-view').value;
+  const orderMatch = o => (!method || o.settledPaymentMethod === method)
+    && (view !== 'after_deferral' || o.wasDeferred)
+    && (view !== 'changed' || o.paymentMethodChanged);
+  const showSettled = view !== 'deferred';
+  const showDeferred = view === 'all' || view === 'deferred';
+  const settlements = !showSettled ? [] : _sr.settlements
+    .filter(s => !agent || s.agent_id === agent)
+    .map(s => ({ ...s, matching: (s.orders || []).filter(orderMatch) }))
+    .filter(s => s.matching.length > 0);
+  const deferred = !showDeferred ? [] : _sr.deferred
+    .filter(c => (!agent || c.agent_id === agent) && (!method || (c.payment_method || 'Cash') === method))
+    .sort((a, b) => (a.deferred_since?.toMillis?.() || 0) - (b.deferred_since?.toMillis?.() || 0));
+  return { settlements, deferred, showSettled, showDeferred };
+}
+
+function renderSettlementsReport() {
+  const f = srFiltered();
+  const orders = f.settlements.flatMap(s => s.matching);
+  const total = orders.reduce((a, o) => a + (Number(o.amount) || 0), 0);
+  const by = {};
+  orders.forEach(o => { const m = by[o.settledPaymentMethod] || (by[o.settledPaymentMethod] = { count: 0, amount: 0 }); m.count++; m.amount += Number(o.amount) || 0; });
+  const dTotal = f.deferred.reduce((a, c) => a + (Number(c.amount_collected) || 0), 0);
+  $('#sr-kpi-total').textContent = srMoney(total) + ' EGP';
+  $('#sr-kpi-count').textContent = orders.length + ' orders · ' + f.settlements.length + ' settlements';
+  $('#sr-kpi-changed').textContent = orders.filter(o => o.paymentMethodChanged).length;
+  $('#sr-kpi-deferred').textContent = f.deferred.length;
+  $('#sr-kpi-deferred-amt').textContent = srMoney(dTotal) + ' EGP still with drivers';
+  $('#sr-breakdown-body').innerHTML = Object.keys(by).sort().map(m =>
+    `<tr data-method="${escapeHtml(m)}"><td>${escapeHtml(SR_METHODS[m] || m)}</td><td>${by[m].count}</td><td>${srMoney(by[m].amount)}</td></tr>`).join('')
+    || '<tr><td colspan="3" class="empty-state">No settled orders</td></tr>';
+  $('#sr-settlements-panel').style.display = f.showSettled ? '' : 'none';
+  $('#sr-breakdown-panel').style.display = f.showSettled ? '' : 'none';
+  $('#sr-deferred-panel').style.display = f.showDeferred ? '' : 'none';
+  $('#sr-settlements-count').textContent = f.settlements.length;
+  $('#sr-deferred-count').textContent = f.deferred.length;
+
+  $('#sr-settlements-body').innerHTML = f.settlements.length ? f.settlements.map(s => {
+    const all = s.orders || [];
+    const changed = all.filter(o => o.paymentMethodChanged).length;
+    const bm = {}; all.forEach(o => { bm[o.settledPaymentMethod] = (bm[o.settledPaymentMethod] || 0) + (Number(o.amount) || 0); });
+    const bmTxt = Object.keys(bm).sort().map(m => `${escapeHtml(SR_AR[m] || m)} ${srMoney(bm[m])}`).join(' · ');
+    const open = _sr.open.has(s.id);
+    const matchKeys = new Set(s.matching.map(o => o.key));
+    const detail = !open ? '' : `<tr class="sr-detail" data-detail="${escapeHtml(s.id)}"><td colspan="6"><table>
+      <thead><tr><th>Order #</th><th>Amount (EGP)</th><th>Payment method</th><th></th></tr></thead><tbody>` +
+      all.map(o => `<tr class="${matchKeys.has(o.key) ? '' : 'dim'}" data-order="${escapeHtml(o.key)}">
+        <td class="c">#${escapeHtml(o.order_id)}</td><td class="c">${srMoney(o.amount)}</td>
+        <td class="c">${escapeHtml(SR_METHODS[o.settledPaymentMethod] || o.settledPaymentMethod)}</td>
+        <td class="c">${o.wasDeferred ? '<span class="sr-def">⏸ كان مؤجلاً</span> ' : ''}${o.paymentMethodChanged
+          ? `<span class="sr-chg">تغيير وسيلة الدفع: ${escapeHtml(SR_AR[o.originalPaymentMethod] || o.originalPaymentMethod)} ← ${escapeHtml(SR_AR[o.settledPaymentMethod] || o.settledPaymentMethod)}</span>` : ''}</td></tr>`).join('') +
+      '</tbody></table></td></tr>';
+    return `<tr class="sr-row" data-id="${escapeHtml(s.id)}">
+      <td>${formatTs(s.settled_at)}</td>
+      <td>${escapeHtml(s.agent_name || srAgentName(s.agent_id))}</td>
+      <td>${escapeHtml(s.settled_by || '—')}</td>
+      <td>${all.length}${s.matching.length !== all.length ? ` <span class="sr-bd">(${s.matching.length} match)</span>` : ''}</td>
+      <td class="sr-bd">${bmTxt}${changed ? ` <span class="sr-chg" title="Payment method changed at settlement">🔁 ${changed}</span>` : ''}${(s.deferred_included || []).length ? ` <span class="sr-def">⏸ ${(s.deferred_included || []).length}</span>` : ''}</td>
+      <td><strong>${srMoney(s.total)}</strong></td></tr>` + detail;
+  }).join('') : '<tr><td colspan="6" class="empty-state">No settlements in this range</td></tr>';
+
+  $('#sr-deferred-body').innerHTML = f.deferred.length ? f.deferred.map(c => `
+    <tr data-key="${escapeHtml(c.id)}">
+      <td>#${escapeHtml(c.order_id || c.id.split('_')[0])}</td>
+      <td>${escapeHtml(srAgentName(c.agent_id))}</td>
+      <td>${srMoney(c.amount_collected)}</td>
+      <td>${escapeHtml(SR_METHODS[c.payment_method || 'Cash'] || c.payment_method)}</td>
+      <td>${escapeHtml(c.deferral_note || '—')}</td>
+      <td>${escapeHtml(c.deferral_decided_by || '—')}</td>
+      <td><span class="sr-def">مؤجل منذ ${srDays(c.deferred_since)} يوم</span></td>
+    </tr>`).join('') : '<tr><td colspan="7" class="empty-state">No open deferrals</td></tr>';
+}
+
+function srExportRows() {
+  const f = srFiltered();
+  const headers = ['Type','Settlement ID','Settled At','Driver','Settled By','Order #','Amount (EGP)','Original Payment Method','Settled Payment Method','Payment Method Changed','Was Deferred','Deferral Note','Deferral Approved By','Days Deferred'];
+  const rows = [];
+  f.settlements.forEach(s => s.matching.forEach(o => rows.push([
+    'Settled', s.id, formatTs(s.settled_at), s.agent_name || srAgentName(s.agent_id), s.settled_by || '',
+    o.order_id, (Number(o.amount) || 0).toFixed(2), o.originalPaymentMethod, o.settledPaymentMethod,
+    o.paymentMethodChanged ? 'YES' : '', o.wasDeferred ? 'YES' : '', o.deferral_note || '', o.deferral_decided_by || '', ''])));
+  f.deferred.forEach(c => rows.push([
+    'Deferred (open)', '', '', srAgentName(c.agent_id), '', c.order_id || c.id.split('_')[0],
+    (Number(c.amount_collected) || 0).toFixed(2), c.payment_method || 'Cash', '', '', '', c.deferral_note || '',
+    c.deferral_decided_by || '', srDays(c.deferred_since)]));
+  return { headers, rows };
+}
+function exportSettlementsReport(fmt) {
+  const { headers, rows } = srExportRows();
+  if (!rows.length) { showToast('No data to export', 'warning'); return; }
+  const fn = `bloom_settlements_${localDateStr()}.${fmt}`;
+  if (fmt === 'xlsx') exportToXLSX(fn, headers, rows, 'Settlements'); else exportToCSV(fn, headers, rows);
+  logAudit('export', 'settlements', fn, { rowCount: rows.length, view: $('#sr-view').value });
 }
 
 /* ===================== Orders Tab ===================== */
@@ -5215,6 +5488,20 @@ function wireUp() {
     }
   });
   $('#btn-dash-tf-all').addEventListener('click', () => navigateTo('transfers'));
+  // Settlements & Deferrals report
+  $('#btn-sr-search').addEventListener('click', () => loadSettlementsReport());
+  $('#btn-sr-reset').addEventListener('click', () => {
+    $('#sr-agent').value = ''; $('#sr-method').value = ''; $('#sr-view').value = 'all'; srResetDates(); loadSettlementsReport();
+  });
+  ['#sr-agent', '#sr-method', '#sr-view'].forEach(sel => $(sel).addEventListener('change', () => renderSettlementsReport()));
+  $('#btn-sr-csv').addEventListener('click', () => exportSettlementsReport('csv'));
+  $('#btn-sr-xlsx').addEventListener('click', () => exportSettlementsReport('xlsx'));
+  $('#sr-settlements-body').addEventListener('click', e => {
+    const row = e.target.closest('tr.sr-row'); if (!row) return;
+    const id = row.dataset.id;
+    if (_sr.open.has(id)) _sr.open.delete(id); else _sr.open.add(id);
+    renderSettlementsReport();
+  });
   $('#dash-pending-df-body').addEventListener('click', e => {
     const btn = e.target.closest('button[data-act]'); if (!btn) return;
     if (btn.dataset.act === 'df-approve') decideDeferral(btn.dataset.key, true, btn);
