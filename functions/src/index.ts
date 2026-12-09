@@ -16,7 +16,8 @@
  *   firebase deploy --only functions:createAgent
  *   ...
  *
- * Nothing here touches the Shopify-synced `orders` collection.
+ * Only shopifyWebhook (ported from Vercel 2026-12-09) writes the
+ * Shopify-synced `orders` collection; nothing else here touches it.
  */
 import * as admin from "firebase-admin";
 
@@ -28,5 +29,6 @@ export {selfEnrollEmail} from "./selfEnrollEmail";
 export {saveUser} from "./saveUser";
 export {setOwnPasscode} from "./setOwnPasscode";
 export {translateAddress} from "./translateAddress";
+export {shopifyWebhook} from "./shopifyWebhook";
 
 if (!admin.apps.length) admin.initializeApp();

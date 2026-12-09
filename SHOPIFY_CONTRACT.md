@@ -10,7 +10,7 @@
 
 | Collection | Writer | Apps' access |
 |---|---|---|
-| `orders` | **External Shopify sync** (Vercel webhook; not in this repo). Uses the **Firebase Admin SDK** (`FIREBASE_PRIVATE_KEY` / `FIREBASE_CLIENT_EMAIL`, confirmed 2026-12-09), so it bypasses Firestore rules. | **Read only.** No app ever writes `orders`; the rules deny every client write. |
+| `orders` | **Shopify sync** = Cloud Function `shopifyWebhook` (`functions/src/shopifyWebhook.ts`, moved from Vercel 2026-12-09; the old Vercel webhook used the same document shape). Uses the **Admin SDK**, so it bypasses Firestore rules. Writes are awaited before the 200; errors return 500 so Shopify retries. | **Read only.** No app ever writes `orders`; the rules deny every client write. |
 | `order_index/{order_id}_{UTC YYYY-MM-DD}` | `handover.html` `submitHandover()` (create only, never updated) | handover reads in the same transaction |
 | `handover_log/{order_id}_{UTC YYYY-MM-DD}[_r<ms>]` | `handover.html` (create; delete is manager-only), `delivery.html` (update `status` + `last_updated` only), `admin.html` (void/reopen, return decision fields) | all three |
 | `delivery_confirm/{same key as handover_log}` | `delivery.html` `submitConfirmation()` (returns carry `return_approval_status: 'Pending'`, `fee_finalized: false`), `delivery.html` `saveSettlement()` (`cash_settled` only), `admin.html` `decideOrderReturn()` (`return_approval_status`, `fee_finalized`, `return_approved_by/_at`) | delivery, admin, handover (history details) |
