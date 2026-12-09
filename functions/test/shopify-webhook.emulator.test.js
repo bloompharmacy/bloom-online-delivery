@@ -105,6 +105,14 @@ async function waitWarm() {
   const e2 = (await db.doc("orders/7000000000002").get()).data();
   ok(e2.orderTotal === "199.50" && e2.fulfillmentStatus === "fulfilled" && e2.lineItems.length === 1 && e2.lineItems[0].sku === "SKU9" &&
      e2.customer.firstName === "Mona" && e2.customer.lastName === "Edited" && e2.status === "pending", "update refreshes total, items, fulfillment + name (status untouched)");
+  ok(await post("orders/create", order(7000000000010, "#B260163510", {shipping_lines: [{title: "Bloom Express", code: "bloom-express"}]})) === 200 &&
+     (await db.doc("orders/7000000000010").get()).data().shippingMethod === "Bloom Express", "create saves shippingMethod from shipping_lines[0].title");
+  ok(await post("orders/updated", order(7000000000010, "#B260163510", {note: "x"})) === 200 &&
+     (await db.doc("orders/7000000000010").get()).data().shippingMethod === "Bloom Express", "update without shipping_lines keeps shippingMethod");
+  ok(await post("orders/updated", order(7000000000010, "#B260163510", {shipping_lines: [{code: "super-saver"}]})) === 200 &&
+     (await db.doc("orders/7000000000010").get()).data().shippingMethod === "super-saver", "update with a new shipping line changes it (code fallback)");
+  ok(await post("orders/create", order(7000000000011, "#B260163511")) === 200 &&
+     (await db.doc("orders/7000000000011").get()).data().shippingMethod === null, "no shipping_lines → shippingMethod null");
   ok(await post("orders/updated", order(7000000000003, "#B260163493")) === 200, "update for a missed order → 200");
   ok((await db.doc("orders/7000000000003").get()).exists, "missed order is created from the update webhook (recovery path)");
 

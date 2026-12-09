@@ -174,7 +174,10 @@ async function handleUpdate(db: Firestore, payload: Payload): Promise<void> {
   }
 
   const addr = payload.shipping_address || payload.billing_address || {};
+  // Only overwrite the shipping method when this payload actually carries one.
+  const shipping = shippingMethodOf(payload);
   await orderRef.update({
+    ...(shipping ? {shippingMethod: shipping} : {}),
     "customer.phone": payload.customer?.phone || snap.data()?.customer?.phone || "",
     // Edited orders (items removed/added, address or name corrected) must not
     // keep the original total: the driver collects and payout reads this.
@@ -230,6 +233,13 @@ async function handleCancel(db: Firestore, payload: Payload): Promise<void> {
 
 // ── Document builder (unchanged shape from the Vercel version) ─────────────
 
+/** Shopify shipping method title (e.g. "Bloom Express", "Super Saver"), or null. Display only. */
+export function shippingMethodOf(payload: Payload): string | null {
+  const line = Array.isArray(payload.shipping_lines) ? payload.shipping_lines[0] : null;
+  const title = String(line?.title || line?.code || "").trim();
+  return title ? title.slice(0, 100) : null;
+}
+
 export function buildOrderDocument(payload: Payload): Record<string, unknown> {
   const addr = payload.shipping_address || payload.billing_address || {};
   return {
@@ -268,6 +278,8 @@ export function buildOrderDocument(payload: Payload): Record<string, unknown> {
     // cash / card-on-delivery / bank points / paid from this + tags.
     paymentGatewayNames: Array.isArray(payload.payment_gateway_names) ? payload.payment_gateway_names : [],
     fulfillmentStatus: payload.fulfillment_status || null,
+    // Shown to drivers as a priority badge (Express vs Super Saver). Display only.
+    shippingMethod: shippingMethodOf(payload),
     tags: payload.tags || "",
     note: payload.note || null,
 

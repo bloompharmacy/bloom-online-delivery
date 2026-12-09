@@ -781,9 +781,11 @@ async function loadRules() {
     const EN = "Bldg 12, Fl 3, Apt 7, 90th St, 5th Settlement, New Cairo";
     await db.doc("agents/DRV4").set({agent_id: "DRV4", name: "Driver Four", store_id: "Online", status: "active"});
     await db.doc("agent_secrets/DRV4").set({agent_id: "DRV4", store_id: "Online", password: "7004"});
+    const SHIP = {"260160001": {shippingMethod: "Bloom Express"}, "260160002": {shippingMethod: "Super Saver"},
+      "260160005": {shippingMethod: "Store Pickup"}, "260160006": {shipping_lines: [{title: "BLOOM EXPRESS (same day)"}]}};
     const mk = async (id, addr) => {
       await db.doc(`orders/9${id}`).set({shopifyOrderName: "#B" + id, total_price: "50", customer: {first_name: "C", last_name: id, phone: "01011111111"},
-        shipping_address: {address1: addr}, line_items: [{}]});
+        shipping_address: {address1: addr}, line_items: [{}], ...(SHIP[id] || {})});
       await db.doc(`handover_log/${id}_${today}`).set({order_id: id, store_id: "Online", agent_id: "DRV4", zone_name: "Line 2", status: "Handed Over", handover_ts: T});
     };
     await mk("260160001", EN);
@@ -803,6 +805,12 @@ async function loadRules() {
     await page.click("#btn-login");
     const card = (id) => `.order-assign-card[data-key^="${id}"]`;
     ok(await waitFor(async () => (await page.$$("#assigned-orders-list .order-assign-card")).length === 6), "translate: driver sees 6 orders");
+    const shipOf = (id) => page.evaluate((c) => { const b = document.querySelector(c + " .ship-badge"); return b ? b.className + "|" + b.textContent : ""; }, card(id));
+    ok(await shipOf("260160001") === "ship-badge express|⚡ إكسبريس", "shipping: Bloom Express → highlighted ⚡ إكسبريس badge");
+    ok(await shipOf("260160002") === "ship-badge saver|سوبر سيفر", "shipping: Super Saver → neutral سوبر سيفر badge");
+    ok(await shipOf("260160006") === "ship-badge express|⚡ إكسبريس", "shipping: matching is case-insensitive (shipping_lines title)");
+    ok(await shipOf("260160005") === "ship-badge other|Store Pickup", "shipping: unknown method shows its raw title");
+    ok(await shipOf("260160003") === "", "shipping: older order without the field shows no badge");
     ok(!(await page.$(card("260160004") + ' [data-act="tr"]')), "translate: no button on Arabic + unit codes (5B, 12A)");
     ok(!!(await page.$(card("260160005") + ' [data-act="tr"]')), "translate: button on a mixed English/Arabic address");
     ok(!!(await page.$(card("260160001") + ' [data-act="tr"]')), "translate: button on an English address");
@@ -822,6 +830,7 @@ async function loadRules() {
     // Order details: translation shown again from the session cache
     await page.click(card("260160001") + ' [data-act="open"]');
     ok(await waitFor(() => visible(page, "#os-tr-out")) && !(await visible(page, "#os-tr-btn")), "translate: details show the Arabic, no extra button");
+    ok(await page.evaluate(() => document.getElementById("os-ship").textContent) === "⚡ إكسبريس", "shipping: order details show the Express badge");
     await page.click("#btn-back-to-list");
     await page.click(card("260160002") + ' [data-act="open"]');
     ok(await waitFor(async () => !(await visible(page, "#os-tr-btn")) && !(await visible(page, "#os-tr-out"))), "translate: no Translate in details for an Arabic address");

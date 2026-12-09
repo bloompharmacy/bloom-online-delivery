@@ -781,6 +781,10 @@
     .route-badge.empty { background:var(--surface-2, #f3f4f6);color:var(--muted);border:1px dashed var(--border); }
     .route-new { font-size:11px;font-weight:700;color:var(--info);background:var(--info-bg);border-radius:8px;padding:1px 8px; }
     .route-old { font-size:11px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:8px;padding:1px 8px; }
+    .ship-badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; white-space:nowrap; }
+    .ship-badge.express { background:#ff6b00; color:#fff; box-shadow:0 0 0 2px #ffd8b8; }
+    .ship-badge.saver   { background:#eef0f3; color:#5b6472; font-weight:600; }
+    .ship-badge.other   { background:#eef0f3; color:#5b6472; font-weight:600; }
     .order-assign-card.picked { border-color:var(--bloom) !important;box-shadow:0 0 0 2px var(--bloom-light); }
     .reorder-on .order-assign-card { cursor:pointer;user-select:none; }
     .route-nudge { display:flex;gap:6px; }
@@ -941,7 +945,7 @@
         <div class="order-summary" id="order-summary" style="display:none;">
           <div class="order-summary-row">
             <span class="order-summary-label">رقم الطلب:</span>
-            <span class="order-summary-value mono" id="os-order-id">—</span>
+            <span class="order-summary-value"><span class="mono" id="os-order-id">—</span> <span id="os-ship"></span></span>
           </div>
           <div class="order-summary-row">
             <span class="order-summary-label">اسم العميل:</span>
@@ -2812,13 +2816,29 @@
      *  do not always use the same keys.
      *
      *  Returns an object with guaranteed safe values (never undefined). */
+    /* Shopify shipping method → driver priority badge (display only; never
+       used by payout or settlement). Saved by shopifyWebhook as shippingMethod
+       from shipping_lines[0].title. Older orders without it show no badge. */
+    function shippingBadge(s) {
+      if (!s) return null;
+      const line = Array.isArray(s.shipping_lines) ? s.shipping_lines[0] : null;
+      const title = String(s.shippingMethod || s.shipping_method || (line && (line.title || line.code)) || '').trim();
+      if (!title) return null;
+      if (/express/i.test(title)) return { kind: 'express', label: '⚡ إكسبريس', title };
+      if (/saver/i.test(title))   return { kind: 'saver',   label: 'سوبر سيفر', title };
+      return { kind: 'other', label: title, title };
+    }
+    function shipBadgeHtml(b) {
+      return b ? '<span class="ship-badge ' + b.kind + '" title="' + escapeHtml(b.title) + '">' + escapeHtml(b.label) + '</span>' : '';
+    }
+
     function mapShopifyOrder(s) {
       if (!s) {
         return {
           customerName: '—', phone: '—', address: '—',
           total: '—', totalRaw: 0,
           isPaid: false, payKind: 'cod', paymentLabel: '💵 كاش عند الاستلام',
-          productCount: 0
+          productCount: 0, ship: null
         };
       }
 
@@ -2890,7 +2910,7 @@
         || Number(s.line_items_count) || Number(s.lineItemsCount)
         || 0;
 
-      return { customerName, phone, address, total, totalRaw, isPaid, payKind, paymentLabel, productCount };
+      return { customerName, phone, address, total, totalRaw, isPaid, payKind, paymentLabel, productCount, ship: shippingBadge(s) };
     }
 
     /* Payment method shown to drivers. In this store Shopify adds the payment
@@ -3127,6 +3147,7 @@
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">' +
             '<span style="display:flex;align-items:center;gap:8px;">' + badge +
               '<span style="font-weight:700;font-size:15px;font-family:monospace;">#' + escapeHtml(handover.order_id || '—') + '</span>' +
+              shipBadgeHtml(m.ship) +
               (isNew ? '<span class="route-new">جديد</span>' : '') +
               (isOld ? '<span class="route-old">من يوم سابق</span>' : '') +
             '</span>' +
@@ -3328,6 +3349,7 @@
       const handoverTs   = handover.handover_ts?.toDate?.() || null;
 
       document.getElementById('os-order-id').textContent      = handover.order_id || docKey;
+      document.getElementById('os-ship').innerHTML            = shipBadgeHtml(m.ship);
       document.getElementById('os-customer-name').textContent = customerName;
       const phoneEl = document.getElementById('os-phone');
       phoneEl.textContent = phone;
@@ -3493,7 +3515,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.9 (full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v3.0 (shipping method badge + full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 
