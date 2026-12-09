@@ -104,7 +104,7 @@ async function seed() {
   b.set(db.doc("users/u_staff"), {username: "staff1", role: "staff", store_id: "Online", status: "active", passcode: "3333", email: "staff1@bloom.test"});
   b.set(db.doc("users/5555"), {username: "noemail", role: "staff", store_id: "Online", status: "active"});
   b.set(db.doc("users/1111"), {username: "sa", role: "super_admin", store_id: "*", status: "active", email: "sa@bloom.test"});
-  b.set(db.doc("agents/DRV1"), {agent_id: "DRV1", name: "Driver One", store_id: "Online", status: "active", passcode: "7001", password: "7001"});
+  b.set(db.doc("agents/DRV1"), {agent_id: "DRV1", name: "Driver One", store_id: "Online", status: "active", passcode: "7001", password: "7001", phone: "+20 100 123 4567"});
   b.set(db.doc("agent_secrets/DRV1"), {agent_id: "DRV1", store_id: "Online", password: "7001"});
   b.set(db.doc("stores/Online"), {name: "Online", status: "active"});
   b.set(db.doc("orders/6784571605300"), {shopifyOrderName: "#B260136718", total_price: "350.00", financial_status: "pending",
@@ -401,6 +401,70 @@ async function seed() {
     ok(!/customer care/i.test(navTxt), "admin: no Customer Care item in the sidebar");
     await page.click(".nav-item[data-external='portal']");
     ok(await waitFor(() => visible(page, "#cards")) && page.url().endsWith("portal.html"), "admin: Portal item returns to Bloom Online Manager");
+    await ctx.close();
+  }
+
+  // ---------------- HANDOVER UPGRADES (Step 6b) ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const key = `260136718_${today}`;
+    // A driver confirmed the scanned Shopify order (what delivery.html writes)
+    await db.doc(`delivery_confirm/${key}`).set({order_id: "260136718", agent_id: "DRV1", store_id: "Online", status: "Delivered",
+      amount_collected: 350, payment_method: "Cash", notes: "left with doorman", confirm_ts: admin.firestore.Timestamp.now(), handover_ref: key});
+    await db.doc(`handover_log/${key}`).set({status: "Delivered"}, {merge: true});
+    const {ctx, page, errors} = await newPage(browser);
+    await page.goto(ORIGIN + "handover.html");
+    await ready(page, "handover.html");
+    await page.fill("#username-input", "os.mgr"); await page.fill("#passcode-input", "2222");
+    await page.click("#unlock-btn");
+    ok(await waitFor(() => visible(page, "#main-app")), "6b: manager opens handover");
+    // Parallel commits: 3 orders in one handover
+    for (const id of ["260136801", "260136802", "260136803"]) {
+      await page.fill("#order-id-input", id);
+      await page.selectOption("#zone-select", {index: 1});
+      await page.click("#btn-add");
+      await page.waitForTimeout(150);
+    }
+    await page.selectOption("#agent-select", "DRV1");
+    await page.click("#btn-submit");
+    ok(await waitFor(async () => (await Promise.all(["260136801", "260136802", "260136803"].map((id) => db.doc(`handover_log/${id}_${today}`).get()))).every((d) => d.exists)),
+      "6b: parallel commit writes every order (same {order_id}_{date} keys)");
+    const one = (await db.doc(`handover_log/260136802_${today}`).get()).data() || {};
+    ok(one.store_id === "Online" && one.agent_id === "DRV1" && one.status === "Handed Over" && !!one.zone_name && (await db.doc(`order_index/260136802_${today}`).get()).exists,
+      "6b: payload + order_index unchanged");
+    // Re-submitting an active order is still refused as a duplicate
+    await page.fill("#order-id-input", "260136801"); await page.selectOption("#zone-select", {index: 1}); await page.click("#btn-add");
+    await page.selectOption("#agent-select", "DRV1"); await page.click("#btn-submit");
+    await page.waitForTimeout(1500);
+    ok((await db.collection("handover_log").where("order_id", "==", "260136801").get()).size === 1, "6b: duplicate of an active order still blocked");
+    // History → expand the delivered order
+    await page.click("#tab-history-btn");
+    await page.fill("#h-search", "260136718");
+    await page.click("#btn-search");
+    ok(await waitFor(() => page.evaluate((k) => !!document.querySelector(`.history-item[data-id="${k}"]`), key)), "6b: delivered order listed in history");
+    await page.waitForTimeout(400); // rows are wired right after render
+    await page.click(`.history-item[data-id="${key}"] .history-id`);
+    ok(await waitFor(() => page.evaluate(() => { const d = document.querySelector(".history-detail.open"); return !!d && !/Loading/.test(d.innerText); })), "6b: row expands");
+    const detail = await page.evaluate(() => ({text: document.querySelector(".history-detail.open").innerText,
+      wa: (document.querySelector(".history-detail.open .btn-wa") || {}).href || "", tel: (document.querySelector(".history-detail.open a[href^='tel:']") || {}).href || ""}));
+    ok(detail.wa === "https://wa.me/201001234567" && detail.tel === "tel:201001234567" && detail.text.includes("+20 100 123 4567"), "6b: driver phone with click-to-call + WhatsApp button");
+    ok(/Completed:/.test(detail.text) && /Duration/.test(detail.text), "6b: delivery date/time + duration shown");
+    ok(/Collected:\s*350 EGP/.test(detail.text) && /Cash/.test(detail.text), "6b: collected amount (amount_collected) + payment shown");
+    ok(/Pending Settlement/.test(detail.text), "6b: settlement status shown");
+    await page.click(`.history-item[data-id="${key}"] .history-id`);
+    ok(await page.evaluate(() => !document.querySelector(".history-detail.open")), "6b: tap again collapses the row");
+    // Branded dialog path: a delivered order cannot be deleted from handover
+    await page.click(`.history-item[data-id="${key}"] .btn-delete-order`);
+    await page.waitForTimeout(800);
+    ok((await db.doc(`handover_log/${key}`).get()).exists, "6b: delivered order is not deleted (blocked with a dialog)");
+    // ...but a Handed Over one is, after the branded confirm
+    await page.fill("#h-search", "260136803");
+    await page.click("#btn-search");
+    await waitFor(() => page.evaluate(() => !!document.querySelector('.history-item[data-status="Handed Over"] .btn-delete-order')));
+    await page.waitForTimeout(400);
+    await page.click('.history-item[data-status="Handed Over"] .btn-delete-order');
+    ok(await waitFor(async () => !(await db.doc(`handover_log/260136803_${today}`).get()).exists), "6b: handed-over order deleted after the Bloom confirm dialog");
+    ok(errors.length === 0, "6b: no page errors " + errors.join(" | "));
     await ctx.close();
   }
 
