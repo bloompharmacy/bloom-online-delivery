@@ -374,7 +374,7 @@
              style="width:100%;padding:12px 14px;margin:6px 0;border:1px solid var(--border,#d7dbe0);border-radius:10px;font-size:15px;box-sizing:border-box;">
       <button class="btn-login" id="btn-send-reset" style="margin-top:6px">Email me a reset link</button>
     </div>
-    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.2 (Online parity + Reassigned + exact-case branch codes)</span></div>
+    <div class="login-foot"><span id="build-stamp">Build: 2026-12-09 — v2.3 (settlement deferral approvals + Reassigned + exact-case branch codes)</span></div>
   </div>
 </div>
 
@@ -474,6 +474,25 @@
               <table class="data" id="dash-pending-tf-table">
                 <thead><tr><th>From</th><th>To</th><th>Items</th><th>Created By</th><th>Created</th><th style="text-align:center;">Action</th></tr></thead>
                 <tbody id="dash-pending-tf-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <!-- Settlement deferral requests (handover → manager approval) -->
+        <div class="panel" id="dash-pending-deferrals" style="display:none;">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">⏸ Settlement Deferral Requests · طلبات تأجيل الحساب
+                <span class="badge b-pending" id="dash-df-count" style="margin-left:8px;">0</span>
+              </div>
+              <div class="panel-sub">Handover asked to defer collecting these orders' money. Approving does not change the delivery status or any shipping/trip fee.</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <div class="table-scroll">
+              <table class="data" id="dash-pending-df-table">
+                <thead><tr><th>Order</th><th>Driver</th><th>Amount</th><th>Method</th><th>Note</th><th>Requested By</th><th>Requested</th><th style="text-align:center;">Action</th></tr></thead>
+                <tbody id="dash-pending-df-body"></tbody>
               </table>
             </div>
           </div>
@@ -902,6 +921,7 @@
                 <option value="branch_create">Create Branch</option><option value="branch_update">Update Branch</option>
                 <option value="branch_activate">Activate Branch</option><option value="branch_deactivate">Deactivate Branch</option>
                 <option value="transfer_approve">Approve Transfer</option><option value="transfer_reject">Reject Transfer</option>
+                <option value="deferral_approve">Approve Deferral</option><option value="deferral_reject">Reject Deferral</option>
                 <option value="export">Export</option><option value="report_generate">Generate Report</option>
               </select>
             </div>
@@ -1134,7 +1154,7 @@
        the row is de-duplicated under "Pending Approval" only.
      - super_admin sees everything across the system.
    =========================================================== */
-console.log('[Bloom Admin] Build: 2026-12-09 — v2.2 (Online parity + Reassigned status + exact-case branch codes)');
+console.log('[Bloom Admin] Build: 2026-12-09 — v2.3 (settlement deferral approvals + Reassigned status + exact-case branch codes)');
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, signOut,
@@ -2492,6 +2512,7 @@ async function loadDashboard(preset='today') {
     if (!_dashUnsub) setupDashboardLive();
 
     loadPendingTransfersPanel().catch(e => console.warn('[dash-tf]', e));
+    loadPendingDeferralsPanel().catch(e => console.warn('[dash-df]', e));
     hideLoader();
   } catch (e) {
     hideLoader();
@@ -2747,6 +2768,83 @@ async function loadPendingTransfersPanel() {
     console.warn('[dash-tf load]', e);
     panel.style.display = 'none';
   }
+}
+
+/* ===================== Settlement deferral approvals ===================== */
+/**
+ * Handover staff request a deferral on a delivered order's money
+ * (delivery_confirm.deferral_status = 'Pending'). A manager approves or rejects
+ * here. Approval only marks the money as deferred (settlement_status
+ * 'deferred', deferred_since). It never touches status, handover_log,
+ * agent_payout or any fee field, so revenue and payroll are unchanged.
+ *   • super_admin: every pending request
+ *   • store_admin: requests for their own store (store_id) only
+ */
+let _deferralsCache = [];
+async function loadPendingDeferralsPanel() {
+  const panel = $('#dash-pending-deferrals');
+  const tbody = $('#dash-pending-df-body');
+  if (!panel || !tbody) return;
+  try {
+    const snap = await getDocs(query(collection(db, 'delivery_confirm'),
+      where('deferral_status', '==', 'Pending'), limit(200)));
+    let rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (session.role === 'store_admin') rows = rows.filter(r => (r.store_id || 'Online') === session.store_id);
+    rows.sort((a, b) => (a.deferral_requested_at?.toMillis?.() || 0) - (b.deferral_requested_at?.toMillis?.() || 0));
+    _deferralsCache = rows;
+    $('#dash-df-count').textContent = rows.length.toLocaleString();
+    if (!rows.length) { panel.style.display = 'none'; tbody.innerHTML = ''; return; }
+    panel.style.display = '';
+    tbody.innerHTML = rows.map(r => {
+      const driver = _agentsMap?.[r.agent_id]?.name || r.agent_name || r.agent_id || '—';
+      const amt = (Number(r.amount_collected) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return `
+        <tr data-key="${escapeHtml(r.id)}">
+          <td>#${escapeHtml(r.order_id || r.id.split('_')[0])}</td>
+          <td>${escapeHtml(driver)}</td>
+          <td>${amt} EGP</td>
+          <td>${escapeHtml(r.payment_method || '—')}</td>
+          <td>${escapeHtml(r.deferral_note || '—')}</td>
+          <td>${escapeHtml(r.deferral_requested_by || '—')}</td>
+          <td>${formatTs(r.deferral_requested_at)}</td>
+          <td class="actions">
+            <button class="btn btn-primary btn-sm" data-act="df-approve" data-key="${escapeHtml(r.id)}">Approve</button>
+            <button class="btn btn-outline btn-sm" data-act="df-reject" data-key="${escapeHtml(r.id)}">Reject</button>
+          </td>
+        </tr>`;
+    }).join('');
+  } catch (e) {
+    console.warn('[dash-df load]', e);
+    panel.style.display = 'none';
+  }
+}
+
+async function decideDeferral(key, approve, btn) {
+  const row = _deferralsCache.find(r => r.id === key);
+  if (!row) return;
+  if (btn) btn.disabled = true;
+  try {
+    const ref = doc(db, 'delivery_confirm', key);
+    await runTransaction(db, async tx => {
+      const cur = await tx.get(ref);
+      if (!cur.exists() || cur.data().deferral_status !== 'Pending') throw new Error('This request was already decided.');
+      const upd = {
+        deferral_status: approve ? 'Approved' : 'Rejected',
+        deferral_decided_by: session.username || 'unknown',
+        deferral_decided_at: serverTimestamp(),
+        last_updated: serverTimestamp(),
+      };
+      if (approve) { upd.settlement_status = 'deferred'; upd.deferred_since = serverTimestamp(); }
+      tx.update(ref, upd);
+    });
+    await logAudit(approve ? 'deferral_approve' : 'deferral_reject', 'delivery_confirm', key, {
+      order_id: row.order_id, agent_id: row.agent_id, amount: row.amount_collected, note: row.deferral_note || ''
+    });
+    showToast(approve ? 'Deferral approved' : 'Deferral rejected', approve ? 'success' : 'info');
+  } catch (e) {
+    showToast('Could not save: ' + (e?.message || 'error'), 'error');
+  }
+  loadPendingDeferralsPanel().catch(e => console.warn('[dash-df refresh]', e));
 }
 
 /* ===================== Orders Tab ===================== */
@@ -5117,6 +5215,11 @@ function wireUp() {
     }
   });
   $('#btn-dash-tf-all').addEventListener('click', () => navigateTo('transfers'));
+  $('#dash-pending-df-body').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-act]'); if (!btn) return;
+    if (btn.dataset.act === 'df-approve') decideDeferral(btn.dataset.key, true, btn);
+    if (btn.dataset.act === 'df-reject')  decideDeferral(btn.dataset.key, false, btn);
+  });
 
   // Order details modal actions
   $('#modal-order-foot').addEventListener('click', e => {

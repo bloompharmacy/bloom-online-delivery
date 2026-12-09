@@ -150,6 +150,31 @@ async function client(uid, claims) {
   await denied(updateDoc(doc(staff.db, `delivery_confirm/${K1}`), {return_approval_status: "Rejected"}), "staff decides a return");
   await allowed(getDoc(doc(staff.db, `delivery_confirm/${K2}`)), "staff reads confirmations (handover history)");
 
+  // Settlement + deferral (handover desk = staff, approval = manager)
+  const S1 = "260100011_2026-12-08", S2 = "260100012_2026-12-08", S3 = "260100013_2026-12-08";
+  for (const k of [S1, S2, S3]) await adb.doc(`delivery_confirm/${k}`).set({order_id: k.split("_")[0], agent_id: "DRV1", store_id: "Online", status: "Delivered", amount_collected: 100, payment_method: "Cash"});
+  await allowed(updateDoc(doc(staff.db, `delivery_confirm/${S1}`), {deferral_status: "Pending", deferral_note: "customer pays tomorrow", deferral_requested_by: "staff1", deferral_requested_at: NOW, last_updated: NOW}), "staff requests a settlement deferral");
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${S1}`), {deferral_status: "Approved", settlement_status: "deferred", deferred_since: NOW}), "staff approves a deferral");
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${S2}`), {deferral_status: "Approved", last_updated: NOW}), "staff sets a deferral straight to Approved");
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${S2}`), {settlement_status: "deferred", last_updated: NOW}), "staff marks money deferred without approval");
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${S2}`), {status: "Returned", last_updated: NOW}), "staff changes delivery status via settlement");
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${S2}`), {amount_collected: 0, last_updated: NOW}), "staff edits the collected amount");
+  await allowed(updateDoc(doc(mgr.db, `delivery_confirm/${S1}`), {deferral_status: "Approved", settlement_status: "deferred", deferred_since: NOW, deferral_decided_by: "os.mgr", deferral_decided_at: NOW, last_updated: NOW}), "manager approves a deferral");
+  await denied(updateDoc(doc(drv.db, `delivery_confirm/${S1}`), {cash_settled: true, last_updated: NOW}), "driver ticks a deferred order as settled");
+  await allowed(updateDoc(doc(staff.db, `delivery_confirm/${S2}`), {settlement_status: "settled", cash_settled: true, settled_at: NOW, settled_by: "staff1", settlement_id: "st1", last_updated: NOW}), "staff settles a due order");
+  await allowed(updateDoc(doc(staff.db, `delivery_confirm/${S1}`), {settlement_status: "settled", cash_settled: true, settled_at: NOW, settled_by: "staff1", settlement_id: "st2", last_updated: NOW}), "staff settles a deferred order");
+  await denied(updateDoc(doc(drv.db, `delivery_confirm/${S2}`), {cash_settled: false, last_updated: NOW}), "driver un-ticks a desk-settled order");
+  await denied(updateDoc(doc(staff.db, `delivery_confirm/${S2}`), {settlement_status: "deferred", last_updated: NOW}), "staff moves a settled order back to deferred");
+  await allowed(updateDoc(doc(mgr.db, `delivery_confirm/${S3}`), {deferral_status: "Rejected", deferral_decided_by: "os.mgr", last_updated: NOW}), "manager rejects a deferral");
+  await allowed(updateDoc(doc(staff.db, `delivery_confirm/${S3}`), {deferral_status: "Pending", deferral_note: "again", last_updated: NOW}), "staff re-requests after a rejection");
+  await denied(updateDoc(doc(drv.db, `delivery_confirm/${K1}`), {deferral_status: "Pending"}), "driver requests a deferral");
+  await allowed(setDoc(doc(staff.db, "settlements/st1"), {agent_id: "DRV1", settled_by: "staff1", order_keys: [S2], total: 100}), "staff records a settlement");
+  await allowed(getDoc(doc(staff.db, "settlements/st1")), "staff reads a settlement");
+  await denied(updateDoc(doc(staff.db, "settlements/st1"), {total: 1}), "staff edits a settlement");
+  await denied(deleteDoc(doc(mgr.db, "settlements/st1")), "manager deletes a settlement");
+  await denied(getDoc(doc(drv.db, "settlements/st1")), "driver reads settlements");
+  await denied(setDoc(doc(drv.db, "settlements/st9"), {settled_by: "x"}), "driver records a settlement");
+
   // Transfers
   await allowed(addDoc(collection(drv.db, "transfers"), {created_by_agent: "DRV1", status: "Pending", value: null}), "driver creates a transfer");
   await denied(addDoc(collection(drv.db, "transfers"), {created_by_agent: "DRV1", status: "Approved", value: 99}), "driver creates a pre-approved transfer");

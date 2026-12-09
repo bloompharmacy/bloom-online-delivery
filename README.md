@@ -31,6 +31,20 @@ Firebase project **`bloom-online-delivery`** (separate from the branches system)
   and `orders/cancelled` webhooks and writes `orders` with the Admin SDK. See
   [`SHOPIFY_CONTRACT.md`](SHOPIFY_CONTRACT.md) for everything that must keep working.
 
+## Driver settlement (handover → Settlement tab)
+Settlement lives on each order's `delivery_confirm/{order_id}_{date}` doc. Delivery status, `handover_log` and `agent_payout` are never touched.
+
+| Field | Written by | Meaning |
+|---|---|---|
+| `settlement_status` | handover desk `settled`; manager `deferred` | absent = money not settled yet |
+| `settled_at`, `settled_by`, `settlement_id` | handover desk | links to `settlements/{id}` |
+| `deferral_status` | desk `Pending`; manager `Approved` / `Rejected` | deferral request flow |
+| `deferral_note`, `deferral_requested_by`, `deferral_requested_at` | handover desk | the request |
+| `deferred_since`, `deferral_decided_by`, `deferral_decided_at` | manager (admin dashboard) | the decision; age badge counts from `deferred_since` |
+| `cash_settled` | driver's own tick (and the desk) | a hint only; it never hides an order from the desk |
+
+`settlements/{auto}` holds one record per money handover (agent_id, settled_by/at, order_keys, count, total, cash_due, by_method, deferred_included). Staff create and read it; nobody edits or deletes it.
+
 ## Tests
 ```
 node tools/check-syntax.mjs

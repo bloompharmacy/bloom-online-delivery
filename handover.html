@@ -197,6 +197,30 @@
     .settlement-badge { display:inline-block; padding:5px 14px; border-radius:var(--radius-full); font-size:12px; font-weight:700; }
     .badge-settled { background:#d1fae5; color:#065f46; }
     .badge-pending { background:#fef3c7; color:#92400e; }
+    .badge-deferred { background:#ede9fe; color:#5b21b6; }
+    /* Settlement (تسوية الحساب) */
+    .stl-summary { background:var(--bg); border:1px solid var(--border); border-radius:var(--radius); padding:14px; margin:12px 0; }
+    .stl-kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px; }
+    .stl-kpi { background:var(--surface); border-radius:10px; padding:10px; text-align:center; }
+    .stl-kpi b { display:block; font-family:'Sora',sans-serif; font-size:17px; }
+    .stl-kpi span { font-size:11px; color:var(--muted); }
+    .stl-table { width:100%; border-collapse:collapse; font-size:13px; }
+    .stl-table th, .stl-table td { padding:6px 4px; border-bottom:1px solid var(--border); text-align:left; }
+    .stl-table td.num, .stl-table th.num { text-align:right; }
+    .stl-section-title { font-size:13px; font-weight:700; margin:16px 0 8px; display:flex; justify-content:space-between; align-items:center; }
+    .stl-row { border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:8px; background:var(--surface); }
+    .stl-row-main { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .stl-row-main input[type=checkbox] { width:20px; height:20px; accent-color:var(--success); }
+    .stl-row .oid { font-family:monospace; font-weight:700; }
+    .stl-row .amt { margin-left:auto; font-weight:700; }
+    .stl-row .meta { font-size:12px; color:var(--muted); width:100%; }
+    .stl-row.deferred { background:#faf5ff; border-color:#ddd6fe; }
+    .stl-row.pending { opacity:.75; }
+    .btn-defer { padding:5px 10px; border:1px solid var(--warning); color:var(--warning); background:transparent; border-radius:var(--radius-full); font-size:12px; font-weight:600; cursor:pointer; }
+    .stl-defer-form { display:none; gap:6px; margin-top:8px; width:100%; }
+    .stl-defer-form.open { display:flex; }
+    .stl-defer-form input { flex:1; padding:8px 10px; border:1.5px solid var(--border); border-radius:8px; font-size:13px; }
+    .stl-defer-form button { padding:8px 12px; border:none; border-radius:8px; background:var(--warning); color:#fff; font-weight:700; cursor:pointer; }
     .btn-wa { display:inline-flex; align-items:center; gap:4px; padding:4px 12px; background:#25D366; color:#fff; border-radius:var(--radius-full); font-size:12px; font-weight:600; text-decoration:none; flex-shrink:0; }
     /* SweetAlert2 — Bloom theme overrides */
     .bloom-swal { border-radius:var(--radius-lg) !important; font-family:'DM Sans',sans-serif !important; }
@@ -262,6 +286,7 @@
   <div class="tabs">
     <button class="tab-btn active" id="tab-scan-btn">📦 New Handover</button>
     <button class="tab-btn" id="tab-history-btn">🕐 History</button>
+    <button class="tab-btn" id="tab-settle-btn">💰 Settlement · تسوية</button>
   </div>
   <div class="container">
     <div class="card">
@@ -345,15 +370,33 @@
         </div>
         <div id="history-list"><div class="empty-state">Use filters to load records</div></div>
       </div>
+      <div class="tab-panel" id="tab-settle">
+        <div class="filter-grid">
+          <div style="grid-column:1/-1">
+            <div style="font-size:11px;font-weight:600;color:var(--muted);margin-bottom:4px;text-transform:uppercase">Driver · المندوب</div>
+            <select id="stl-agent"><option value="">— Select driver —</option></select>
+          </div>
+          <div>
+            <div style="font-size:11px;font-weight:600;color:var(--muted);margin-bottom:4px;text-transform:uppercase">Delivered from (optional)</div>
+            <input type="date" id="stl-from" autocomplete="off">
+          </div>
+          <div>
+            <div style="font-size:11px;font-weight:600;color:var(--muted);margin-bottom:4px;text-transform:uppercase">Delivered to (optional)</div>
+            <input type="date" id="stl-to" autocomplete="off">
+          </div>
+          <button class="btn-search" id="btn-stl-load" style="grid-column:1/-1">Load unsettled orders · عرض الطلبات</button>
+        </div>
+        <div id="stl-body"><div class="empty-state">Select a driver to see delivered orders that are not settled yet. Leave the dates empty for all unsettled orders.</div></div>
+      </div>
     </div>
   </div>
 </div>
 
 <script type="module">
 // Build verification — confirms which deploy is live in browser console
-console.log('[Bloom Handover] Build: 2026-12-09 — v3.1 (continuous scanning + earlier-day reassignment)');
+console.log('[Bloom Handover] Build: 2026-12-09 — v3.2 (settlement + deferral, continuous scanning, earlier-day reassignment)');
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, runTransaction, setDoc, updateDoc, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, runTransaction, setDoc, updateDoc, writeBatch, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getAuth, signInAnonymously, signOut, onAuthStateChanged,
   signInWithCustomToken, sendSignInLinkToEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
@@ -541,6 +584,11 @@ document.getElementById('free-zone-price').addEventListener('input', validateAdd
 document.getElementById('agent-select').addEventListener('change', validateSubmit);
 document.getElementById('tab-scan-btn').addEventListener('click', function() { switchTab('scan', this); });
 document.getElementById('tab-history-btn').addEventListener('click', function() { switchTab('history', this); loadHistory(); });
+document.getElementById('tab-settle-btn').addEventListener('click', function() { switchTab('settle', this); });
+document.getElementById('btn-stl-load').addEventListener('click', () => loadSettlement());
+document.getElementById('stl-agent').addEventListener('change', () => loadSettlement());
+document.getElementById('stl-body').addEventListener('click', onSettlementClick);
+document.getElementById('stl-body').addEventListener('change', onSettlementChange);
 
 // ── Restore session ───────────────────────────────────────────────────────────
 // Storage keys are namespaced `bloom_os_*` because this app shares the
@@ -1130,6 +1178,9 @@ function populateDropdowns() {
   const agentSel = document.getElementById('agent-select');
   agentSel.innerHTML = '<option value="">— Select agent —</option>';
   (config.agents || []).forEach(a => { agentSel.innerHTML += '<option value="' + a.id + '">' + a.name + '</option>'; });
+  const stlAgent = document.getElementById('stl-agent');
+  stlAgent.innerHTML = '<option value="">— Select driver —</option>' +
+    (config.agents || []).map(a => '<option value="' + escapeHtml(a.id) + '">' + escapeHtml(a.name) + '</option>').join('');
   const hAgent = document.getElementById('h-agent');
   hAgent.innerHTML = '<option value="">All agents</option>';
   (config.agents || []).forEach(a => { hAgent.innerHTML += '<option value="' + a.id + '">' + a.name + '</option>'; });
@@ -1551,6 +1602,226 @@ async function submitHandover() {
   }
 }
 
+// ── Settlement · تسوية الحساب ──────────────────────────────────────────────────
+// Data lives on the driver's delivery_confirm docs (same key as handover_log):
+//   settlement_status 'settled' | 'deferred'  (absent = not settled yet)
+//   cash_settled true (compat flag; the driver's own toggle sets it too, but alone it does not count as settled here)
+//   settled_at / settled_by / settlement_id → settlements/{id} (one per handover of money)
+//   deferral_status 'Pending' (staff request) → 'Approved' | 'Rejected' (manager, admin app)
+//   deferral_note / deferral_requested_by / _at, deferred_since (set on approval)
+// Delivery status and shipping fees are never touched: a deferred order stays
+// Delivered and its trip fee counts exactly as before.
+const STL_STATUSES = ['Delivered', 'Partially Delivered'];
+const STL_METHODS = {
+  'Cash':         'Cash · كاش',
+  'Partial Cash': 'Partial cash · جزء نقدي',
+  'Visa':         'Card on delivery · فيزا',
+  'Online':       'Paid online · أونلاين',
+  'InstaPay':     'InstaPay · انستا باي',
+  'E-wallet':     'E-wallet · محفظة',
+  'Bank Points':  'Bank points · نقط بنك',
+};
+const STL_CASH = new Set(['Cash', 'Partial Cash']);
+let _stl = { agent: '', rows: [], sel: new Set() };
+
+function daysSince(ts) {
+  const d = ts && ts.toDate ? ts.toDate() : (ts instanceof Date ? ts : null);
+  if (!d) return 0;
+  return Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000));
+}
+// Only the handover desk settles. The driver's own "تم تسوية العهدة" tick
+// (cash_settled alone) is shown as a hint but never hides an order from here,
+// so a driver can't clear money they still hold.
+function stlIsSettled(c) { return c.settlement_status === 'settled' || c.settled === true; }
+function stlMoney(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' EGP'; }
+
+async function loadSettlement() {
+  const agent = document.getElementById('stl-agent').value;
+  const body  = document.getElementById('stl-body');
+  _stl = { agent, rows: [], sel: new Set() };
+  if (!agent) { body.innerHTML = '<div class="empty-state">Select a driver to see delivered orders that are not settled yet.</div>'; return; }
+  const from = document.getElementById('stl-from').value;
+  const to   = document.getElementById('stl-to').value;
+  body.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const snap = await getDocs(query(collection(db, 'delivery_confirm'),
+      where('agent_id', '==', agent), where('status', 'in', STL_STATUSES), limit(1000)));
+    const rows = [];
+    snap.docs.forEach(d => {
+      const c = d.data() || {};
+      if (stlIsSettled(c)) return;
+      const ts = c.confirm_ts && c.confirm_ts.toDate ? c.confirm_ts.toDate() : null;
+      const day = ts ? localDateStr(ts) : '';
+      const section = c.deferral_status === 'Approved' ? 'deferred' : c.deferral_status === 'Pending' ? 'pending' : 'due';
+      // The date filter narrows today's work only; approved deferrals always show.
+      if (section !== 'deferred' && ((from && day < from) || (to && day > to))) return;
+      rows.push({ key: d.id, order_id: c.order_id || d.id.split('_')[0], amount: Number(c.amount_collected) || 0,
+        method: c.payment_method || 'Cash', day, ts, section, c });
+    });
+    rows.sort((a, b) => (a.ts ? a.ts.getTime() : 0) - (b.ts ? b.ts.getTime() : 0));
+    _stl.rows = rows;
+    rows.filter(r => r.section === 'due').forEach(r => _stl.sel.add(r.key));
+    renderSettlement();
+  } catch (err) {
+    console.error('[settlement] load failed', err);
+    body.innerHTML = '<div class="empty-state" style="color:var(--error)">Could not load orders — try again.</div>';
+  }
+}
+
+function stlTotals() {
+  const by = {}; let count = 0, total = 0, cash = 0;
+  _stl.rows.forEach(r => {
+    if (!_stl.sel.has(r.key)) return;
+    count++; total += r.amount;
+    if (STL_CASH.has(r.method)) cash += r.amount;
+    const m = by[r.method] || (by[r.method] = { count: 0, amount: 0 });
+    m.count++; m.amount += r.amount;
+  });
+  return { by, count, total, cash };
+}
+
+function stlRowHtml(r) {
+  const label = STL_METHODS[r.method] || r.method;
+  const sel = _stl.sel.has(r.key);
+  let badge = '', action = '';
+  if (r.section === 'deferred') {
+    badge = '<span class="settlement-badge badge-deferred">⏸ مؤجل منذ ' + daysSince(r.c.deferred_since) + ' يوم</span>';
+  } else if (r.section === 'pending') {
+    badge = '<span class="settlement-badge badge-pending">⏳ بانتظار موافقة التأجيل</span>';
+  } else {
+    if (r.c.deferral_status === 'Rejected') badge = '<span class="settlement-badge badge-pending">✕ رُفض التأجيل</span>';
+    action = '<button type="button" class="btn-defer" data-act="defer" data-key="' + escapeHtml(r.key) + '">طلب تأجيل حساب</button>';
+  }
+  const cb = r.section === 'pending' ? '' :
+    '<input type="checkbox" class="stl-cb" data-key="' + escapeHtml(r.key) + '"' + (sel ? ' checked' : '') + ' aria-label="settle ' + escapeHtml(r.order_id) + '">';
+  return '<div class="stl-row ' + r.section + '" data-key="' + escapeHtml(r.key) + '">' +
+    '<div class="stl-row-main">' + cb +
+      '<span class="oid">#' + escapeHtml(r.order_id) + '</span>' + badge +
+      (r.c.cash_settled === true ? '<span class="settlement-badge badge-pending" title="The driver ticked this in the driver app">السائق علّمه مُسدد</span>' : '') +
+      '<span class="amt">' + stlMoney(r.amount) + '</span>' +
+      '<div class="meta">' + escapeHtml(label) + (r.day ? ' · delivered ' + escapeHtml(r.day) : '') +
+        (r.c.deferral_note ? ' · ' + escapeHtml(r.c.deferral_note) : '') + '</div>' +
+      action +
+      (action ? '<div class="stl-defer-form" data-form="' + escapeHtml(r.key) + '">' +
+        '<input type="text" maxlength="200" placeholder="سبب التأجيل (اختياري)" data-note="' + escapeHtml(r.key) + '">' +
+        '<button type="button" data-act="defer-send" data-key="' + escapeHtml(r.key) + '">إرسال للموافقة</button></div>' : '') +
+    '</div></div>';
+}
+
+function renderSettlement() {
+  const body = document.getElementById('stl-body');
+  const due = _stl.rows.filter(r => r.section !== 'deferred');
+  const deferred = _stl.rows.filter(r => r.section === 'deferred');
+  if (!_stl.rows.length) { body.innerHTML = '<div class="empty-state">✅ No unsettled delivered orders for this driver.</div>'; return; }
+  body.innerHTML =
+    '<div class="stl-summary" id="stl-summary"></div>' +
+    '<div class="stl-section-title"><span>Orders to settle · طلبات التسوية (' + due.length + ')</span></div>' +
+    (due.length ? due.map(stlRowHtml).join('') : '<div class="empty-state" style="padding:12px">No new orders in this range.</div>') +
+    (deferred.length ? '<div class="stl-section-title"><span>Deferred · مؤجل حسابه (' + deferred.length + ')</span>' +
+      '<span style="font-size:11px;color:var(--muted);font-weight:500">Tick an order when the driver brings its money</span></div>' +
+      '<div id="stl-deferred">' + deferred.map(stlRowHtml).join('') + '</div>' : '') +
+    '<button class="btn-submit" id="btn-stl-settle" style="margin-top:12px">✅ تم التحصيل · Mark settled</button>';
+  renderSettlementSummary();
+}
+
+function renderSettlementSummary() {
+  const t = stlTotals();
+  const rows = Object.keys(t.by).sort().map(m =>
+    '<tr data-method="' + escapeHtml(m) + '"><td>' + escapeHtml(STL_METHODS[m] || m) + '</td><td class="num">' + t.by[m].count +
+    '</td><td class="num">' + stlMoney(t.by[m].amount) + '</td></tr>').join('');
+  const el = document.getElementById('stl-summary');
+  if (el) el.innerHTML =
+    '<div class="stl-kpis">' +
+      '<div class="stl-kpi"><b id="stl-count">' + t.count + '</b><span>orders selected</span></div>' +
+      '<div class="stl-kpi"><b id="stl-total">' + stlMoney(t.total) + '</b><span>total collected</span></div>' +
+      '<div class="stl-kpi"><b id="stl-cash" style="color:var(--success)">' + stlMoney(t.cash) + '</b><span>cash due · المطلوب نقداً</span></div>' +
+    '</div>' +
+    (rows ? '<table class="stl-table" id="stl-breakdown"><thead><tr><th>Payment method</th><th class="num">Orders</th><th class="num">EGP</th></tr></thead><tbody>' + rows + '</tbody></table>'
+          : '<div style="font-size:12px;color:var(--muted)">No orders selected.</div>');
+  const btn = document.getElementById('btn-stl-settle');
+  if (btn) { btn.disabled = t.count === 0; btn.textContent = '✅ تم التحصيل · Mark ' + t.count + ' settled (' + stlMoney(t.total) + ')'; }
+}
+
+function onSettlementChange(e) {
+  const cb = e.target.closest('.stl-cb');
+  if (!cb) return;
+  if (cb.checked) _stl.sel.add(cb.dataset.key); else _stl.sel.delete(cb.dataset.key);
+  renderSettlementSummary();
+}
+
+async function onSettlementClick(e) {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.id === 'btn-stl-settle') return settleSelected(btn);
+  const key = btn.dataset.key;
+  if (btn.dataset.act === 'defer') {
+    const form = document.querySelector('.stl-defer-form[data-form="' + CSS.escape(key) + '"]');
+    if (form) { form.classList.toggle('open'); const i = form.querySelector('input'); if (i) i.focus(); }
+    return;
+  }
+  if (btn.dataset.act === 'defer-send') {
+    const note = (document.querySelector('input[data-note="' + CSS.escape(key) + '"]') || {}).value || '';
+    btn.disabled = true;
+    try {
+      await updateDoc(doc(db, 'delivery_confirm', key), {
+        deferral_status: 'Pending',
+        deferral_note: note.trim().slice(0, 200),
+        deferral_requested_by: session.username,
+        deferral_requested_at: serverTimestamp(),
+        last_updated: serverTimestamp(),
+      });
+      showToast('Deferral sent for manager approval', 'success');
+      await loadSettlement();
+    } catch (err) {
+      console.error('[settlement] deferral request failed', err);
+      showToast('Could not send the request — try again', 'error');
+      btn.disabled = false;
+    }
+  }
+}
+
+async function settleSelected(btn) {
+  const picked = _stl.rows.filter(r => _stl.sel.has(r.key) && r.section !== 'pending');
+  if (!picked.length) return;
+  const t = stlTotals();
+  const ok = await bloomConfirm({ title: 'Confirm settlement · تأكيد التحصيل',
+    html: '<b>' + picked.length + '</b> orders · <b>' + stlMoney(t.total) + '</b><br>Cash due: <b>' + stlMoney(t.cash) + '</b>',
+    confirmText: 'تم التحصيل', icon: 'question' });
+  if (!ok) return;
+  btn.disabled = true;
+  showLoader('Saving settlement…');
+  try {
+    const stlRef = doc(collection(db, 'settlements'));
+    const by = {}; Object.keys(t.by).forEach(m => { by[m] = { count: t.by[m].count, amount: Math.round(t.by[m].amount * 100) / 100 }; });
+    const chunks = [];
+    for (let i = 0; i < picked.length; i += 400) chunks.push(picked.slice(i, i + 400));
+    for (let ci = 0; ci < chunks.length; ci++) {
+      const batch = writeBatch(db);
+      if (ci === 0) batch.set(stlRef, {
+        agent_id: _stl.agent, store_id: session.store_id,
+        settled_by: session.username, settled_at: serverTimestamp(),
+        order_keys: picked.map(r => r.key), count: picked.length,
+        total: Math.round(t.total * 100) / 100, cash_due: Math.round(t.cash * 100) / 100,
+        by_method: by, deferred_included: picked.filter(r => r.section === 'deferred').map(r => r.key),
+      });
+      chunks[ci].forEach(r => batch.update(doc(db, 'delivery_confirm', r.key), {
+        settlement_status: 'settled', cash_settled: true,
+        settled_at: serverTimestamp(), settled_by: session.username, settlement_id: stlRef.id,
+        last_updated: serverTimestamp(),
+      }));
+      await batch.commit();
+    }
+    hideLoader();
+    showToast('Settled ' + picked.length + ' orders ✓', 'success');
+    await loadSettlement();
+  } catch (err) {
+    hideLoader();
+    console.error('[settlement] save failed', err);
+    showToast('Could not save the settlement — nothing was lost, try again', 'error');
+    btn.disabled = false;
+  }
+}
+
 // ── History ───────────────────────────────────────────────────────────────────
 async function loadHistory() {
   showLoader('Loading...');
@@ -1887,11 +2158,14 @@ async function toggleOrderDetail(docId, agentId, status, containerEl) {
       const settled = confirmData.settled === true ||
                       confirmData.cash_settled === true ||
                       confirmData.settlement_status === 'settled';
+      const deferred = !settled && confirmData.deferral_status === 'Approved';
+      const badge = settled ? ['badge-settled', '✅ Settled']
+        : deferred ? ['badge-deferred', '⏸ مؤجل حسابه منذ ' + daysSince(confirmData.deferred_since) + ' يوم']
+        : confirmData.deferral_status === 'Pending' ? ['badge-pending', '⏳ Deferral requested · طلب تأجيل']
+        : ['badge-pending', '⏳ Pending Settlement'];
       html += '<div class="detail-section">' +
         '<div class="detail-section-title">Settlement</div>' +
-        '<span class="settlement-badge ' + (settled ? 'badge-settled' : 'badge-pending') + '">' +
-        (settled ? '✅ Settled' : '⏳ Pending Settlement') +
-        '</span></div>';
+        '<span class="settlement-badge ' + badge[0] + '">' + escapeHtml(badge[1]) + '</span></div>';
     }
 
     detail.innerHTML = html || '<div style="color:var(--muted);font-size:12px">No additional details available</div>';
