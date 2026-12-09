@@ -1149,6 +1149,87 @@ async function loadRules() {
     if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
   }
 
+  // ---------------- BULK REASSIGN / DELETE UNDELIVERED (PR 25) ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    const K = (id) => `${id}_${today}`;
+    for (const [a, pc] of [["DRV7", "7007"], ["DRV8", "7008"]]) {
+      await db.doc(`agents/${a}`).set({agent_id: a, name: "Driver " + a, store_id: "Online", status: "active"});
+      await db.doc(`agent_secrets/${a}`).set({agent_id: a, store_id: "Online", password: pc});
+    }
+    const seedH = [["260180001", "Handed Over"], ["260180002", "Handed Over"], ["260180003", "Handed Over"], ["260180004", "Handed Over"],
+      ["260180005", "Delivered"], ["260180006", "No Answer"]];
+    for (const [id, st] of seedH) {
+      await db.doc(`handover_log/${K(id)}`).set({order_id: id, store_id: "Online", agent_id: "DRV7", zone_name: "Line 1", status: st, handover_ts: T, handover_by: "staff1"});
+      await db.doc(`order_index/${K(id)}`).set({store_id: "Online", date: today});
+      await db.doc(`orders/8${id}`).set({shopifyOrderName: "#B" + id, total_price: "60", customer: {first_name: "B", last_name: id, phone: "01000000009"}, shipping_address: {address1: "1 Test St"}, line_items: [{}]});
+      if (st !== "Handed Over") await db.doc(`delivery_confirm/${K(id)}`).set({order_id: id, agent_id: "DRV7", store_id: "Online", status: st, confirm_ts: T});
+    }
+    const H = await newPage(browser);
+    await H.page.goto(ORIGIN + "handover.html");
+    await ready(H.page, "handover.html");
+    await H.page.fill("#username-input", "staff1"); await H.page.fill("#passcode-input", "3333");
+    await H.page.click("#unlock-btn");
+    ok(await waitFor(() => visible(H.page, "#main-app")), "bulk: staff opens handover");
+    const loadHist = async () => {
+      await H.page.click("#tab-history-btn");
+      await waitFor(() => H.page.evaluate(() => [...document.querySelectorAll("#h-agent option")].some((o) => o.value === "DRV7")));
+      await H.page.selectOption("#h-agent", "DRV7");
+      await H.page.click("#btn-search");
+      await waitFor(() => H.page.evaluate(() => document.querySelectorAll("#history-list .history-item").length > 0));
+      await H.page.waitForTimeout(400);
+    };
+    await loadHist();
+    const rowInfo = () => H.page.evaluate(() => Object.fromEntries([...document.querySelectorAll("#history-list .history-item")].map((it) =>
+      [it.dataset.id.split("_")[0], it.querySelector(".hb-row") ? "cb" : (it.querySelector(".hb-lock") ? "lock" : "none")])));
+    const ri = await rowInfo();
+    ok(ri["260180001"] === "cb" && ri["260180004"] === "cb" && ri["260180005"] === "lock" && ri["260180006"] === "lock",
+      "bulk: checkboxes only on undelivered rows; delivered / processed rows locked " + JSON.stringify(ri));
+    ok(!(await visible(H.page, "#hb-bar")), "bulk: actions bar hidden until something is selected");
+    await H.page.check("#hb-all");
+    ok(await H.page.evaluate(() => document.getElementById("hb-count").textContent) === "4" && await visible(H.page, "#hb-bar"), "bulk: Select all picks the 4 undelivered orders and shows the bar");
+    await H.page.uncheck(`.hb-row[data-key="${K("260180003")}"]`);
+    await H.page.uncheck(`.hb-row[data-key="${K("260180004")}"]`);
+    ok(await H.page.evaluate(() => document.getElementById("hb-count").textContent) === "2" && !(await H.page.evaluate(() => document.getElementById("hb-all").checked)), "bulk: unticking updates the count and Select all");
+    // Reassign 2 to DRV6
+    await H.page.selectOption("#hb-agent", "DRV8");
+    await H.page.click("#btn-hb-reassign");
+    ok(await waitFor(async () => ((await db.doc(`handover_log/${K("260180002")}`).get()).data() || {}).agent_id === "DRV8"), "bulk: reassign writes the new driver");
+    const m1 = (await db.doc(`handover_log/${K("260180001")}`).get()).data();
+    ok(m1.agent_id === "DRV8" && m1.status === "Handed Over" && m1.reassigned_from_agent === "DRV7" && m1.reassigned_by === "staff1" && !!m1.reassigned_at,
+      "bulk: moved entry keeps Handed Over + records from/by/at");
+    ok((await db.doc(`handover_log/${K("260180003")}`).get()).data().agent_id === "DRV7", "bulk: unselected order untouched");
+    // Race: 260180003 gets a driver confirmation after it was selected → delete must skip it
+    await waitFor(() => H.page.evaluate(() => document.querySelectorAll("#history-list .history-item").length === 4));
+    await H.page.waitForTimeout(400);
+    await H.page.check(`.hb-row[data-key="${K("260180003")}"]`);
+    await H.page.check(`.hb-row[data-key="${K("260180004")}"]`);
+    await db.doc(`delivery_confirm/${K("260180003")}`).set({order_id: "260180003", agent_id: "DRV7", store_id: "Online", status: "Delivered", confirm_ts: T});
+    await H.page.click("#btn-hb-delete");
+    ok(await waitFor(async () => !(await db.doc(`handover_log/${K("260180004")}`).get()).exists), "bulk: delete removes the undelivered handover");
+    ok(!(await db.doc(`order_index/${K("260180004")}`).get()).exists, "bulk: delete also removes its order_index (can be handed over again)");
+    ok((await db.doc(`handover_log/${K("260180003")}`).get()).exists && (await db.doc(`order_index/${K("260180003")}`).get()).exists,
+      "bulk: an order confirmed meanwhile is skipped, not deleted");
+    ok((await db.doc(`handover_log/${K("260180005")}`).get()).exists, "bulk: delivered order never touched");
+    ok(await waitFor(async () => (await db.collection("audit_log").where("action", "in", ["handover_bulk_reassign", "handover_bulk_delete"]).get()).size === 2), "bulk: both actions audited");
+    ok(H.errors.length === 0, "bulk: no page errors " + H.errors.join(" | "));
+    await H.ctx.close();
+    // Drivers' apps
+    for (const [pc, want, notWant, label] of [["7008", ["260180001", "260180002"], [], "new driver sees the moved orders"], ["7007", [], ["260180001", "260180002", "260180004"], "old driver no longer sees moved/deleted orders"]]) {
+      const D = await newPage(browser);
+      await D.page.goto(ORIGIN + "delivery.html");
+      await ready(D.page, "delivery.html");
+      await D.page.fill("#login-passcode", pc);
+      await D.page.click("#btn-login");
+      await waitFor(() => visible(D.page, "#assigned-orders-list"));
+      await D.page.waitForTimeout(2500);
+      const txt = await D.page.evaluate(() => document.getElementById("assigned-orders-list").innerText);
+      ok(want.every((id) => txt.includes(id)) && notWant.every((id) => !txt.includes(id)), "bulk: " + label);
+      await D.ctx.close();
+    }
+  }
+
   // ---------------- PASSCODE RESET (Step 6a) ----------------
   {
     const {ctx, page} = await newPage(browser);

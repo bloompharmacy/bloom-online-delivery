@@ -126,8 +126,10 @@ async function client(uid, claims) {
   await allowed(setDoc(doc(staff.db, `handover_log/${K3}`), {order_id: "260100003", agent_id: "DRV1", store_id: "Online", status: "Handed Over"}), "staff creates handover_log");
   await allowed(setDoc(doc(staff.db, `order_index/${K3}`), {store_id: "Online"}), "staff creates order_index");
   await denied(setDoc(doc(staff.db, `order_index/${K1}`), {store_id: "X"}, {merge: true}), "order_index overwrite");
-  await denied(deleteDoc(doc(staff.db, `handover_log/${K3}`)), "staff deletes handover_log");
-  await allowed(deleteDoc(doc(mgr.db, `handover_log/${K3}`)), "manager deletes handover_log");
+  await allowed(deleteDoc(doc(staff.db, `handover_log/${K3}`)), "staff deletes an undelivered handover_log");
+  const K3b = "260100033_2026-12-09";
+  await adb.doc(`handover_log/${K3b}`).set({order_id: "260100033", agent_id: "DRV1", store_id: "Online", status: "Handed Over", handover_ts: T});
+  await allowed(deleteDoc(doc(mgr.db, `handover_log/${K3b}`)), "manager deletes an undelivered handover_log");
   await denied(setDoc(doc(drv.db, `handover_log/X_2026-12-09`), {agent_id: "DRV1"}), "driver creates handover_log");
   await allowed(getDocs(query(collection(drv.db, "handover_log"), where("agent_id", "==", "DRV1"), where("status", "==", "Handed Over"))), "driver lists own assignments");
   await denied(getDocs(collection(drv.db, "handover_log")), "driver lists all handovers");
@@ -137,6 +139,35 @@ async function client(uid, claims) {
   await adb.doc("handover_log/260100009_2026-12-01").set({order_id: "260100009", agent_id: "DRV1", store_id: "Online", status: "Handed Over", handover_ts: T});
   await allowed(updateDoc(doc(staff.db, "handover_log/260100009_2026-12-01"), {status: "Reassigned", reassigned_to: "DRV2", reassigned_by: "staff1", reassigned_at: NOW, reassigned_key: "260100009_2026-12-09", last_updated: NOW}), "staff marks an earlier-day entry Reassigned");
   await denied(updateDoc(doc(drv.db, "handover_log/260100009_2026-12-01"), {status: "Delivered", last_updated: NOW}), "old driver can't confirm a Reassigned entry");
+
+  // Bulk reassign / delete from handover History (PR 25): undelivered only
+  const drv2 = await client("anon-drv2", {role: "agent", store_id: "Online", agent_id: "DRV2"});
+  const B1 = "260100041_2026-12-09", B2 = "260100042_2026-12-09", B3 = "260100043_2026-12-09", B4 = "260100044_2026-12-09", B5 = "260100045_2026-12-09";
+  for (const [k, st] of [[B1, "Handed Over"], [B2, "Delivered"], [B3, "Handed Over"], [B4, "Handed Over"], [B5, "Returned"]]) {
+    await adb.doc(`handover_log/${k}`).set({order_id: k.split("_")[0], agent_id: "DRV1", store_id: "Online", status: st, handover_ts: T});
+    await adb.doc(`order_index/${k}`).set({store_id: "Online"});
+  }
+  await adb.doc(`delivery_confirm/${B2}`).set({order_id: B2.split("_")[0], agent_id: "DRV1", status: "Delivered"});
+  await adb.doc(`delivery_confirm/${B3}`).set({order_id: B3.split("_")[0], agent_id: "DRV1", status: "Delivered"}); // confirm landed, status not yet synced
+  await allowed(updateDoc(doc(staff.db, `handover_log/${B1}`), {agent_id: "DRV2", reassigned_from_agent: "DRV1", reassigned_by: "staff1", reassigned_at: NOW, last_updated: NOW}), "staff reassigns an undelivered order to another driver");
+  await denied(updateDoc(doc(staff.db, `handover_log/${B2}`), {agent_id: "DRV2", last_updated: NOW}), "staff reassigns a delivered order");
+  await denied(updateDoc(doc(staff.db, `handover_log/${B3}`), {agent_id: "DRV2", last_updated: NOW}), "staff reassigns an order that already has a driver confirmation");
+  await denied(updateDoc(doc(staff.db, `handover_log/${B5}`), {agent_id: "DRV2", last_updated: NOW}), "staff reassigns a returned order");
+  await denied(updateDoc(doc(staff.db, `handover_log/${B4}`), {status: "Delivered", last_updated: NOW}), "staff marks a handover Delivered");
+  await denied(updateDoc(doc(staff.db, `handover_log/${B4}`), {isVoided: true, last_updated: NOW}), "staff voids a handover (manager-only)");
+  await denied(setDoc(doc(drv.db, `delivery_confirm/${B1}`), {order_id: "260100041", agent_id: "DRV1", status: "Delivered"}), "old driver confirms an order moved to another driver");
+  await allowed(setDoc(doc(drv2.db, `delivery_confirm/${B1}`), {order_id: "260100041", agent_id: "DRV2", status: "Delivered", payment_method: "Cash", amount_collected: 10}), "new driver confirms the moved order");
+  await denied(deleteDoc(doc(staff.db, `handover_log/${B2}`)), "staff deletes a delivered handover");
+  await denied(deleteDoc(doc(mgr.db, `handover_log/${B2}`)), "manager deletes a delivered handover");
+  await denied(deleteDoc(doc(staff.db, `handover_log/${B3}`)), "staff deletes a handover that has a driver confirmation");
+  await denied(deleteDoc(doc(staff.db, `order_index/${B2}`)), "staff deletes the index of a delivered order");
+  {
+    const {writeBatch} = require("firebase/firestore");
+    const bt = writeBatch(staff.db);
+    bt.delete(doc(staff.db, `handover_log/${B4}`)); bt.delete(doc(staff.db, `order_index/${B4}`));
+    await allowed(bt.commit(), "staff deletes an undelivered handover + its order_index together");
+  }
+  await deleteApp(drv2.app);
 
   // Delivery confirmations
   await allowed(getDoc(doc(drv.db, `delivery_confirm/${K1}`)), "driver checks a not-yet-confirmed order");

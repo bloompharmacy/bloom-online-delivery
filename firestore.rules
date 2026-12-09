@@ -20,6 +20,13 @@ service cloud.firestore {
     function isAgent()   { return role() == 'agent' && request.auth.token.get('agent_id', '') != ''; }
     function myAgentId() { return request.auth.token.agent_id; }
     function isApp()     { return isStaff() || isAgent(); }
+    // A handover entry the driver has not acted on: still "Handed Over",
+    // not voided, and no delivery_confirm under the same key.
+    function undelivered(key) {
+      return get(/databases/$(database)/documents/handover_log/$(key)).data.status == 'Handed Over'
+          && get(/databases/$(database)/documents/handover_log/$(key)).data.get('isVoided', false) != true
+          && !exists(/databases/$(database)/documents/delivery_confirm/$(key));
+    }
     function changesOnly(fields) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
     }
@@ -45,19 +52,29 @@ service cloud.firestore {
       allow list: if isStaff()
                   || (isAgent() && resource.data.agent_id == myAgentId());
       allow create: if isStaff();
-      // Handover's retry path re-sets a failed entry; managers void/reopen
-      // and decide returns.
-      allow update: if isStaff()
+      // Managers void/reopen and decide returns (any status). Desk staff may
+      // only touch an entry that is still "Handed Over" with no driver outcome
+      // (no delivery_confirm): carry-over → Reassigned, or bulk reassign to
+      // another driver (status stays Handed Over).
+      allow update: if isManager()
+                    || (isStaff() && undelivered(key)
+                        && request.resource.data.status in ['Handed Over', 'Reassigned']
+                        && request.resource.data.get('isVoided', false) != true)
                     || (isAgent() && resource.data.agent_id == myAgentId()
                         && resource.data.status != 'Reassigned'   // moved to another driver
                         && changesOnly(['status', 'last_updated']));
-      allow delete: if isManager();
+      // Delete only undelivered handovers (any desk role, managers included).
+      allow delete: if isStaff() && undelivered(key);
     }
 
     match /order_index/{key} {
       allow read, create: if isStaff();
       allow update: if false;
-      allow delete: if isManager();
+      // Desk staff remove the index together with an undelivered handover
+      // (same key) so the order can be handed over again.
+      allow delete: if isManager()
+                    || (isStaff() && exists(/databases/$(database)/documents/handover_log/$(key))
+                        && undelivered(key));
     }
 
     match /delivery_confirm/{key} {
@@ -67,7 +84,12 @@ service cloud.firestore {
                   || (isAgent() && resource.data.agent_id == myAgentId());
       // A driver's confirmation may not pre-set anything the desk or a manager
       // decides (settlement, deferral, return approval).
+      // ...and only for a handover that is currently assigned to this driver
+      // (a moved/reassigned order can't be confirmed by its previous driver).
       allow create: if isAgent() && request.resource.data.agent_id == myAgentId()
+                    && exists(/databases/$(database)/documents/handover_log/$(key))
+                    && get(/databases/$(database)/documents/handover_log/$(key)).data.agent_id == myAgentId()
+                    && get(/databases/$(database)/documents/handover_log/$(key)).data.status != 'Reassigned'
                     && !request.resource.data.keys().hasAny(['settlement_status', 'settled_at', 'settled_by',
                          'settlement_id', 'settled', 'deferral_status', 'deferred_since', 'deferral_decided_by',
                          'deferral_decided_at', 'originalPaymentMethod', 'settledPaymentMethod', 'paymentMethodChanged',

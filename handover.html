@@ -171,6 +171,14 @@
     .status-badge { font-size:11px; font-weight:600; padding:3px 10px; border-radius:var(--radius-full); }
     .s-handed{background:#dbeafe;color:#1e40af} .s-delivered{background:#d1fae5;color:#065f46} .s-returned{background:#fee2e2;color:#991b1b}
     .history-meta { font-size:12px; color:var(--muted); margin-top:5px; line-height:1.6; }
+    .hb-cb { width:18px; height:18px; accent-color:var(--bloom, #c8102e); margin-right:8px; vertical-align:middle; }
+    .hb-lock { font-size:12px; margin-right:8px; opacity:.55; cursor:help; }
+    .hb-bar { position:sticky; top:0; z-index:5; display:none; flex-wrap:wrap; gap:8px; align-items:center; background:#fff7ed; border:1px solid #fdba74; border-radius:10px; padding:10px 12px; margin-bottom:10px; }
+    .hb-bar.show { display:flex; }
+    .hb-bar select { padding:6px 8px; border-radius:8px; border:1px solid var(--border); }
+    .hb-bar button { padding:7px 12px; border-radius:999px; border:none; font-weight:700; cursor:pointer; font-size:12.5px; }
+    .hb-bar .hb-move { background:#2563eb; color:#fff; }
+    .hb-bar .hb-del  { background:#dc2626; color:#fff; }
     .btn-delete-order { background:none; border:none; cursor:pointer; font-size:16px; padding:2px 4px; opacity:.6; transition:opacity .2s; }
     .btn-delete-order:hover { opacity:1; }
     .btn-delete-all-filtered { padding:8px 16px; background:#fee2e2; color:var(--error); border:1.5px solid #fca5a5; border-radius:var(--radius); font-family:'Sora',sans-serif; font-size:13px; font-weight:600; cursor:pointer; transition:background .2s; }
@@ -397,7 +405,7 @@
 
 <script type="module">
 // Build verification — confirms which deploy is live in browser console
-console.log('[Bloom Handover] Build: 2026-12-09 — v3.4 (settlement reads full driver history, payment-method override, deferral)');
+console.log('[Bloom Handover] Build: 2026-12-09 — v3.5 (bulk reassign/delete undelivered handovers, settlement, deferral)');
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, startAfter, runTransaction, setDoc, updateDoc, writeBatch, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getAuth, signInAnonymously, signOut, onAuthStateChanged,
@@ -1976,7 +1984,7 @@ async function loadHistory() {
     hideLoader();
     if (usedFallback) showToast('Index not deployed — results may be incomplete for large date ranges', 'warning');
     renderHistory(data);
-    setTimeout(() => { wireHistoryDeleteButtons(); wireHistoryItemExpansion(); }, 50);
+    setTimeout(() => { wireHistoryDeleteButtons(); wireHistoryItemExpansion(); wireHistoryBulk(); }, 50);
   } catch(e) {
     hideLoader();
     showToast('Error: ' + e.message, 'error');
@@ -1996,10 +2004,26 @@ function renderHistory(data) {
   // before they submit; once an order is in history, only a manager can purge.
   const canDelete = (session && session.role === 'store_admin');
 
+  // Bulk reassign / delete (desk staff): only orders still "Handed Over" with
+  // no driver outcome. Everything else gets a 🔒 and no checkbox.
+  const eligible = data.filter(hbEligible);
+  _hbSel = new Set([..._hbSel].filter(k => eligible.some(r => (r.id || r.order_id) === k)));
+  const bulkHTML =
+    '<div class="hb-bar" id="hb-bar">' +
+      '<b id="hb-count">0</b><span>selected · محدد</span>' +
+      '<select id="hb-agent"><option value="">— Move to driver · نقل لمندوب —</option>' +
+        ((config && config.agents) || []).map(a => '<option value="' + escapeHtml(a.id) + '">' + escapeHtml(a.name) + '</option>').join('') +
+      '</select>' +
+      '<button type="button" class="hb-move" id="btn-hb-reassign">↪ نقل لمندوب آخر</button>' +
+      '<button type="button" class="hb-del" id="btn-hb-delete">🗑 حذف من العهدة</button>' +
+    '</div>';
+
   // Header row: count + (manager-only) "Delete all filtered" button
-  const headerHTML =
+  const headerHTML = bulkHTML +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
-      '<div style="font-size:12px;color:var(--muted)">' + data.length + ' records</div>' +
+      '<div style="font-size:12px;color:var(--muted)">' +
+        (eligible.length ? '<label style="cursor:pointer"><input type="checkbox" class="hb-cb" id="hb-all"> Select all undelivered (' + eligible.length + ')</label> · ' : '') +
+        data.length + ' records</div>' +
       (canDelete && data.length
         ? '<button class="btn-delete-all-filtered" id="btn-delete-all-filtered">🗑 Delete all (' + data.length + ')</button>'
         : '') +
@@ -2018,7 +2042,10 @@ function renderHistory(data) {
         : '';
       return '<div class="history-item" data-id="' + escapeHtml(r.id||r.order_id) + '" data-agent-id="' + escapeHtml(r.agent_id||'') + '" data-status="' + escapeHtml(r.status||'') + '">' +
         '<div class="history-top">' +
-          '<span class="history-id">' + r.order_id + '</span>' +
+          '<span>' + (hbEligible(r)
+              ? '<input type="checkbox" class="hb-cb hb-row" data-key="' + escapeHtml(r.id || r.order_id) + '"' + (_hbSel.has(r.id || r.order_id) ? ' checked' : '') + ' aria-label="select ' + escapeHtml(r.order_id) + '">'
+              : '<span class="hb-lock" title="Delivered or already processed by the driver — cannot be moved or deleted">🔒</span>') +
+          '<span class="history-id">' + r.order_id + '</span></span>' +
           '<div style="display:flex;gap:6px;align-items:center">' +
             '<span class="status-badge ' + sBadge(r.status) + '">' + r.status + '</span>' +
             deleteBtn +
@@ -2112,6 +2139,7 @@ function wireHistoryItemExpansion() {
     item.dataset.wired = '1';
     item.addEventListener('click', function(e) {
       if (e.target.closest('.btn-delete-order')) return; // let delete button handle itself
+      if (e.target.closest('.hb-cb')) return;            // bulk-select checkbox
       const id      = this.dataset.id;
       const agentId = this.dataset.agentId;
       const status  = this.dataset.status;
@@ -2232,6 +2260,122 @@ async function toggleOrderDetail(docId, agentId, status, containerEl) {
     detail.innerHTML = '<div style="color:var(--error);font-size:12px">Failed to load details</div>';
     console.error('[toggleOrderDetail]', err);
   }
+}
+
+// ── Bulk reassign / delete undelivered handovers (History tab) ───────────────
+// Eligible = still "Handed Over" (not voided, not reassigned) — i.e. the driver
+// has not submitted ANY outcome. Each action re-checks inside a transaction
+// that the entry is still Handed Over AND has no delivery_confirm, so a driver
+// confirming at the same moment always wins. firestore.rules enforce the same.
+let _hbSel = new Set();
+function hbEligible(r) { return r && r.status === 'Handed Over' && !r.isVoided; }
+function hbUpdateBar() {
+  const bar = document.getElementById('hb-bar');
+  if (!bar) return;
+  bar.classList.toggle('show', _hbSel.size > 0);
+  document.getElementById('hb-count').textContent = _hbSel.size;
+  const all = document.getElementById('hb-all');
+  const rows = document.querySelectorAll('.hb-row');
+  if (all) all.checked = rows.length > 0 && [...rows].every(cb => cb.checked);
+}
+function wireHistoryBulk() {
+  const list = document.getElementById('history-list');
+  if (!list.dataset.hbWired) {
+    list.dataset.hbWired = '1';
+    list.addEventListener('change', e => {
+      const t = e.target;
+      if (t.id === 'hb-all') {
+        document.querySelectorAll('.hb-row').forEach(cb => { cb.checked = t.checked; if (t.checked) _hbSel.add(cb.dataset.key); else _hbSel.delete(cb.dataset.key); });
+      } else if (t.classList && t.classList.contains('hb-row')) {
+        if (t.checked) _hbSel.add(t.dataset.key); else _hbSel.delete(t.dataset.key);
+      } else return;
+      hbUpdateBar();
+    });
+    list.addEventListener('click', e => {
+      if (e.target.id === 'btn-hb-reassign') hbReassign();
+      if (e.target.id === 'btn-hb-delete') hbDelete();
+    });
+  }
+  hbUpdateBar();
+}
+async function hbAudit(action, details) {
+  try {
+    await setDoc(doc(collection(db, 'audit_log')), {
+      actor_username: session.username || 'unknown', actor_role: session.role || 'unknown',
+      actor_store_id: session.store_id || 'unknown', action, target_collection: 'handover_log',
+      target_id: null, details: JSON.stringify(details).slice(0, 4000), ts: serverTimestamp(),
+      device_info: (navigator.userAgent || '').slice(0, 200),
+    });
+  } catch (e) { console.warn('[audit] skipped', e && e.code); }
+}
+// Runs fn(tx, key, handoverSnap) per key inside its own transaction after
+// checking eligibility; returns { done:[], skipped:[{key, why}] }.
+async function hbRun(keys, fn) {
+  const done = [], skipped = [];
+  for (let i = 0; i < keys.length; i += 8) {
+    const chunk = keys.slice(i, i + 8);
+    const res = await Promise.allSettled(chunk.map(key => runTransaction(db, async tx => {
+      const hRef = doc(db, 'handover_log', key);
+      const [h, c] = await Promise.all([tx.get(hRef), tx.get(doc(db, 'delivery_confirm', key))]);
+      if (!h.exists()) throw new Error('GONE');
+      if (c.exists() || !hbEligible(h.data())) throw new Error('DELIVERED');
+      fn(tx, hRef, h.data());
+    })));
+    res.forEach((r, j) => {
+      if (r.status === 'fulfilled') done.push(chunk[j]);
+      else skipped.push({ key: chunk[j], why: (r.reason && r.reason.message) || 'error' });
+    });
+  }
+  return { done, skipped };
+}
+function hbSkippedHtml(skipped) {
+  if (!skipped.length) return '';
+  return '<br><br><b>' + skipped.length + '</b> skipped (already delivered / processed by the driver, or changed meanwhile):<br>' +
+    '<span style="font-family:monospace;font-size:12px">' + escapeHtml(skipped.slice(0, 10).map(s => s.key.split('_')[0]).join(', ')) + (skipped.length > 10 ? '…' : '') + '</span>';
+}
+async function hbReassign() {
+  const target = document.getElementById('hb-agent').value;
+  const keys = [..._hbSel];
+  if (!keys.length) return;
+  if (!target) { showToast('Choose the driver to move the orders to', 'warning'); return; }
+  const data = window._currentHistoryData || [];
+  const sameDriver = keys.filter(k => (data.find(r => (r.id || r.order_id) === k) || {}).agent_id === target);
+  const moving = keys.filter(k => !sameDriver.includes(k));
+  if (!moving.length) { showToast('These orders are already with ' + agentNameFor(target), 'info'); return; }
+  const ok = await bloomConfirm({ title: 'نقل لمندوب آخر · Reassign',
+    html: 'Move <b>' + moving.length + '</b> undelivered order(s) to <b>' + escapeHtml(agentNameFor(target)) + '</b>?<br>They leave the current driver\'s app and appear in the new driver\'s app.',
+    confirmText: 'Move ' + moving.length, icon: 'question' });
+  if (!ok) return;
+  showLoader('Moving ' + moving.length + ' orders...');
+  const { done, skipped } = await hbRun(moving, (tx, ref, h) => tx.update(ref, {
+    agent_id: target, reassigned_from_agent: h.agent_id || '', reassigned_by: session.username,
+    reassigned_at: serverTimestamp(), last_updated: serverTimestamp(),
+  }));
+  hideLoader();
+  if (done.length) hbAudit('handover_bulk_reassign', { to: target, keys: done });
+  _hbSel = new Set();
+  if (skipped.length) await bloomAlert({ title: 'Moved ' + done.length + ' of ' + moving.length, icon: 'warning', html: 'Moved to ' + escapeHtml(agentNameFor(target)) + '.' + hbSkippedHtml(skipped) });
+  else showToast('Moved ' + done.length + ' orders to ' + agentNameFor(target) + ' ✓', 'success');
+  loadHistory();
+}
+async function hbDelete() {
+  const keys = [..._hbSel];
+  if (!keys.length) return;
+  const ok = await bloomConfirm({ title: 'حذف من العهدة · Delete handover',
+    html: 'Delete <b>' + keys.length + '</b> undelivered handover(s)?<br>The orders go back to un-handed and can be scanned again.<br>This cannot be undone.',
+    confirmText: 'Delete ' + keys.length });
+  if (!ok) return;
+  showLoader('Deleting ' + keys.length + ' handovers...');
+  const { done, skipped } = await hbRun(keys, (tx, ref) => {
+    tx.delete(ref);
+    tx.delete(doc(db, 'order_index', ref.id));   // so the order can be handed over again today
+  });
+  hideLoader();
+  if (done.length) hbAudit('handover_bulk_delete', { keys: done });
+  _hbSel = new Set();
+  if (skipped.length) await bloomAlert({ title: 'Deleted ' + done.length + ' of ' + keys.length, icon: 'warning', html: 'Deleted the undelivered ones.' + hbSkippedHtml(skipped) });
+  else showToast('Deleted ' + done.length + ' handovers ✓', 'success');
+  loadHistory();
 }
 
 async function deleteAllFiltered() {
