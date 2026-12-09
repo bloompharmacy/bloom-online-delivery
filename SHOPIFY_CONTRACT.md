@@ -42,7 +42,7 @@
 | Phone | `phone`, `contact_phone`, `customer_phone`, `shipping_address.phone`, `shippingAddress.phone`, `billing_address.phone`, `customer.phone` |
 | Address | `totalAddress`, `address`, `fullAddress`, `full_address`, then `shipping_address`/`shippingAddress` or `billing_address`/`billingAddress` → `address1, address2, city, province, country` |
 | Total | `total_price`, `totalPrice`, `total`, `order_total`, `orderTotal`, `totalAmount`, `total_amount`, `amount`, `subtotal_price`, `subtotalPrice` (admin: same list without the subtotals) |
-| Paid / COD | `financial_status`, `financialStatus`, `payment_status`, `paymentStatus` — `paid` / `مدفوع` = paid, anything else = cash on delivery |
+| Payment method | `paymentGatewayNames` (from Shopify `payment_gateway_names`, saved by shopifyWebhook since 2026-12-09) + `tags` + financial status. Order: bank points (`points`/`نقاط`/`DiskWired`) → paid (`financialStatus` paid, or valU) → card on delivery (`card on delivery`, `POS`, `كريدت`…) → cash on delivery |
 | Item count | length of `line_items` / `lineItems` / `items` / `products`, else `product_count`, `productCount`, `items_count`, `itemsCount`, `line_items_count`, `lineItemsCount` |
 | Lookup key | `shopifyOrderName` |
 

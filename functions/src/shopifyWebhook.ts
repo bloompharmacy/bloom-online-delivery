@@ -181,6 +181,7 @@ async function handleUpdate(db: Firestore, payload: Payload): Promise<void> {
     "shippingAddress.phone": addr.phone || null,
     "note": payload.note || null,
     "financialStatus": payload.financial_status || null,
+    "paymentGatewayNames": Array.isArray(payload.payment_gateway_names) ? payload.payment_gateway_names : [],
     "tags": payload.tags || "",
     "updatedAt": FieldValue.serverTimestamp(),
   });
@@ -252,6 +253,9 @@ export function buildOrderDocument(payload: Payload): Record<string, unknown> {
     orderTotal: payload.total_price || "0.00",
     currency: payload.currency || "EGP",
     financialStatus: payload.financial_status || null,
+    // e.g. ["Cash on Delivery (COD)"], ["valU"] — the driver app derives
+    // cash / card-on-delivery / bank points / paid from this + tags.
+    paymentGatewayNames: Array.isArray(payload.payment_gateway_names) ? payload.payment_gateway_names : [],
     fulfillmentStatus: payload.fulfillment_status || null,
     tags: payload.tags || "",
     note: payload.note || null,

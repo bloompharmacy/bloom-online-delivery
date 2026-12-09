@@ -351,7 +351,7 @@
 
 <script type="module">
 // Build verification — confirms which deploy is live in browser console
-console.log('[Bloom Handover] Build: 2026-12-09 — v3 (Online parity: username + passcode, history details + WhatsApp, parallel submits)');
+console.log('[Bloom Handover] Build: 2026-12-09 — v3.1 (continuous scanning + earlier-day reassignment)');
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, runTransaction, setDoc, updateDoc, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getAuth, signInAnonymously, signOut, onAuthStateChanged,
@@ -509,7 +509,7 @@ document.getElementById('forgot-email').addEventListener('keydown', e => { if (e
 document.getElementById('logout-btn').addEventListener('click', handleLogout);
 document.getElementById('btn-cam').addEventListener('click', toggleCamera);
 document.getElementById('btn-flash').addEventListener('click', toggleFlash);
-document.getElementById('btn-add').addEventListener('click', addCurrentOrder);
+document.getElementById('btn-add').addEventListener('click', () => addCurrentOrder());
 document.getElementById('btn-clear').addEventListener('click', clearAll);
 document.getElementById('btn-submit').addEventListener('click', submitHandover);
 document.getElementById('btn-search').addEventListener('click', loadHistory);
@@ -528,11 +528,13 @@ document.getElementById('btn-clear-history').addEventListener('click', function(
 document.getElementById('btn-free-zone').addEventListener('click', function() { selectFreeZone(this); });
   document.getElementById('btn-clear-input').addEventListener('click', function() { var inp=document.getElementById('order-id-input'); inp.value=''; inp.classList.remove('scanned'); validateAddBtn(); inp.focus(); });
 document.getElementById('order-id-input').addEventListener('input', function() { this.classList.remove('scanned'); validateAddBtn(); });
+  // Continuous scanning: a USB/Bluetooth scanner (or the keyboard) ends each
+  // code with Enter → the order is added at once and the input is cleared and
+  // re-focused for the next scan. One "Complete Handover" saves the batch.
   document.getElementById('order-id-input').addEventListener('keydown', function(e) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      document.getElementById('order-id-input').blur();
-      setTimeout(addCurrentOrder, 150);
+      addCurrentOrder();
     }
   });
 document.getElementById('free-zone-price').addEventListener('input', validateAddBtn);
@@ -1177,7 +1179,9 @@ async function toggleCamera() {
       if (result) {
         const text = result.getText();
         const now  = Date.now();
-        if (text === lastScanned && now - lastScannedAt < 800) return;
+        // The same barcode stays in view for several frames: ignore repeats
+        // for 2.5 s so continuous scanning adds each order once.
+        if (text === lastScanned && now - lastScannedAt < 2500) return;
         lastScanned = text; lastScannedAt = now;
         handleScanResult(text);
         return;
@@ -1267,7 +1271,16 @@ function handleScanResult(text) {
   vibrate(); beep();
   const inp = document.getElementById('order-id-input');
   inp.value = cleaned; inp.classList.add('scanned');
-  validateAddBtn(); stopCamera();
+  validateAddBtn();
+  if (selectedZone) {
+    // Continuous scanning: add straight away and keep the camera open
+    // for the next barcode.
+    addCurrentOrder({ fromCamera: true });
+  } else {
+    // No route yet: keep the scanned ID in the box; staff pick a route and tap Add.
+    showToast('Select a route, then tap Add Order', 'warning');
+    stopCamera();
+  }
 }
 
 // ── Add order ─────────────────────────────────────────────────────────────────
@@ -1294,23 +1307,31 @@ function validateSubmit() {
   document.getElementById('btn-submit').disabled = orders.length === 0;
 }
 
-function addCurrentOrder() {
-  const order_id = document.getElementById('order-id-input').value.trim().substring(0, 64);
+function addCurrentOrder(opts) {
+  const fromCamera = !!(opts && opts.fromCamera);
+  const inp      = document.getElementById('order-id-input');
+  const order_id = inp.value.trim().substring(0, 64);
   const zone_id  = selectedZone;   // plain-text route name from MAIN_ROUTES
+  // Ready for the next scan: clear + re-focus (not after a camera scan, where
+  // focusing would pop the phone keyboard over the camera).
+  const nextScan = () => {
+    inp.value = ''; inp.classList.remove('scanned');
+    validateAddBtn(); validateSubmit();
+    if (!fromCamera) inp.focus();
+  };
   if (!order_id) { showToast('Enter an Order ID', 'warning'); return; }
+  if (!/^\d+$/.test(order_id)) { showToast('Invalid order ID — numbers only', 'warning'); return; }
   if (!zone_id)  { showToast('Select a route', 'warning');    return; }
-  if (orders.find(o => o.order_id === order_id)) { showToast('Order already in list', 'warning'); return; }
+  if (orders.find(o => o.order_id === order_id)) { showToast('Order ' + order_id + ' already in list', 'warning'); nextScan(); return; }
   // zone_id and zone_name are both the route label (plain text, no DB reference)
   const zone_name = zone_id;
   const added = { order_id, zone_id, zone_name };
   orders.push(added);
   try { localStorage.setItem(HO_KEY, JSON.stringify(orders)); } catch(e) {}
   renderOrders();
-  showToast('Added ✓', 'success');
+  showToast('Added ' + order_id + ' ✓  (' + orders.length + ')', 'success');
   annotateCarryOver(added);
-  document.getElementById('order-id-input').value = '';
-  document.getElementById('order-id-input').classList.remove('scanned');
-  validateAddBtn(); validateSubmit();
+  nextScan();
 }
 
 function getZoneLabel(o) {

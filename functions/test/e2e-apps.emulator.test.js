@@ -198,6 +198,18 @@ async function loadRules() {
     const h = (await db.doc(`handover_log/260136718_${today}`).get()).data() || {};
     ok(h.store_id === "Online" && h.agent_id === "DRV1" && h.status === "Handed Over" && !!h.zone_name, "handover: payload unchanged (store Online, driver, route, Handed Over)");
     ok((await db.doc(`order_index/260136718_${today}`).get()).exists, "handover: order_index written");
+    // Continuous scanning: Enter (what a barcode scanner sends) adds at once, clears + refocuses
+    await page.selectOption("#zone-select", {index: 1});
+    for (const id of ["270000001", "270000002", "270000001"]) {
+      await page.fill("#order-id-input", id);
+      await page.press("#order-id-input", "Enter");
+      await page.waitForTimeout(150);
+    }
+    const scanState = await page.evaluate(() => ({n: document.querySelectorAll("#order-list .order-item").length, v: document.getElementById("order-id-input").value,
+      focused: document.activeElement && document.activeElement.id}));
+    ok(scanState.n === 2 && scanState.v === "" && scanState.focused === "order-id-input", "handover: Enter adds each scan, duplicate skipped, input cleared + refocused " + JSON.stringify(scanState));
+    ok(!(await page.evaluate(() => document.getElementById("btn-submit").disabled)), "handover: one Complete Handover button for the batch");
+    while (await page.$("#order-list .btn-remove")) await page.click("#order-list .btn-remove");
     const old = (await db.doc(`handover_log/260136718_${twoDaysAgo}`).get()).data() || {};
     ok(old.status === "Reassigned" && old.reassigned_to === "DRV1" && old.reassigned_by === "staff1" && old.reassigned_key === `260136718_${today}` && !!old.reassigned_at,
       "handover: earlier-day active entry marked Reassigned (to, by, key, at)");
@@ -720,6 +732,44 @@ async function loadRules() {
     await page.click('.order-assign-card[data-key^="260150003"] [data-act="open"]');
     ok(await waitFor(async () => !(await visible(page, "#wa-templates"))), "wa: no templates for an order without a phone");
     ok(errors.length === 0, "route/wa: no page errors " + errors.join(" | "));
+    await ctx.close();
+  }
+
+  // ---------------- DRIVER: payment method labels ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    await db.doc("agents/DRV5").set({agent_id: "DRV5", name: "Driver Five", store_id: "Online", status: "active"});
+    await db.doc("agent_secrets/DRV5").set({agent_id: "DRV5", store_id: "Online", password: "7005"});
+    const CASES = [
+      ["260170001", {financialStatus: "pending", paymentGatewayNames: ["Cash on Delivery (COD)"]}, "كاش عند الاستلام"],
+      ["260170002", {financialStatus: "pending", paymentGatewayNames: ["Credit Card on Delivery"]}, "كريدت كارد عند الاستلام"],
+      ["260170003", {financialStatus: "pending", paymentGatewayNames: ["valU"]}, "مدفوع"],
+      ["260170004", {financialStatus: "paid", paymentGatewayNames: ["Paymob"]}, "مدفوع"],
+      ["260170005", {financialStatus: "pending", paymentGatewayNames: ["DiskWired Bank Points"]}, "نقاط بنك"],
+      ["260170006", {financial_status: "pending", tags: "card on delivery, vip"}, "كريدت كارد عند الاستلام"],
+      ["260170007", {financial_status: "pending"}, "كاش عند الاستلام"],
+    ];
+    for (const [id, pay] of CASES) {
+      await db.doc(`orders/9${id}`).set({shopifyOrderName: "#B" + id, total_price: "80", customer: {first_name: "P", last_name: id, phone: "01022222222"},
+        shipping_address: {address1: "عنوان"}, line_items: [{}], ...pay});
+      await db.doc(`handover_log/${id}_${today}`).set({order_id: id, store_id: "Online", agent_id: "DRV5", zone_name: "Line 3", status: "Handed Over", handover_ts: T});
+    }
+    const {ctx, page, errors} = await newPage(browser);
+    await page.goto(ORIGIN + "delivery.html");
+    await ready(page, "delivery.html");
+    await page.fill("#login-passcode", "7005");
+    await page.click("#btn-login");
+    ok(await waitFor(async () => (await page.$$("#assigned-orders-list .order-assign-card")).length === CASES.length), "payment: driver sees the test orders");
+    const LABELS = ["💵 كاش عند الاستلام", "💳 كريدت كارد عند الاستلام", "🏦 نقاط بنك", "✅ مدفوع"];
+    for (const [id, pay, want] of CASES) {
+      const txt = await page.evaluate((id) => document.querySelector(`.order-assign-card[data-key^="${id}"]`).innerText, id);
+      const shown = LABELS.filter((l) => txt.includes(l));
+      ok(shown.length === 1 && shown[0].endsWith(want), `payment: ${JSON.stringify(pay)} → ${want} (shown ${JSON.stringify(shown)})`);
+    }
+    await page.click('.order-assign-card[data-key^="260170002"] [data-act="open"]');
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("os-payment-type").textContent === "كريدت كارد عند الاستلام")), "payment: order details show the same method");
+    ok(errors.length === 0, "payment: no page errors " + errors.join(" | "));
     await ctx.close();
   }
 

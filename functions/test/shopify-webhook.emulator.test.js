@@ -44,6 +44,7 @@ const order = (id, name, extra = {}) => ({
   shipping_address: {address1: "12 Street 9, Maadi", address2: "Floor 3", city: "Cairo", province: "Cairo", country: "Egypt", phone: "01001112222", first_name: "Mona", last_name: "Ali"},
   line_items: [{title: "Panadol", quantity: 2, price: "45.00", sku: "PAN1"}],
   total_price: "90.00", currency: "EGP", financial_status: "pending", fulfillment_status: null, tags: "", note: null,
+  payment_gateway_names: ["Cash on Delivery (COD)"],
   ...extra,
 });
 
@@ -77,6 +78,7 @@ async function waitWarm() {
   ok(d && d.customer.firstName === "Mona" && d.customer.phone === "+201001112222" && d.customer.email === "c@example.com", "customer mapped");
   ok(d && d.shippingAddress.address1 === "12 Street 9, Maadi" && d.shippingAddress.city === "Cairo" && d.shippingAddress.country === "Egypt", "shipping address mapped");
   ok(d && d.lineItems.length === 1 && d.lineItems[0].sku === "PAN1" && d.orderTotal === "90.00" && d.currency === "EGP", "line items + total");
+  ok(d && JSON.stringify(d.paymentGatewayNames) === JSON.stringify(["Cash on Delivery (COD)"]), "paymentGatewayNames saved on create");
   ok(d && d.shopifyCreatedAt && typeof d.shopifyCreatedAt.toDate === "function" && d.createdAt && d.webhookReceivedAt, "timestamps written");
   let s = (await db.doc(`dailyStats/${today()}`).get()).data();
   ok(s && s.totalOrders === statsBefore.totalOrders + 1 && s.pending === statsBefore.pending + 1, "dailyStats +1 total, +1 pending");
@@ -94,6 +96,9 @@ async function waitWarm() {
   ok(await post("orders/updated", order(7000000000001, "#B260163491", {note: "Ring twice", financial_status: "paid", tags: "vip", shipping_address: {address1: "New 5 Road 9", phone: "0100"}})) === 200, "orders/updated → 200");
   const u = (await db.doc("orders/7000000000001").get()).data();
   ok(u.note === "Ring twice" && u.financialStatus === "paid" && u.tags === "vip" && u.shippingAddress.address1 === "New 5 Road 9", "update fields applied");
+  ok(JSON.stringify(u.paymentGatewayNames) === JSON.stringify(["Cash on Delivery (COD)"]), "paymentGatewayNames kept on update");
+  ok(await post("orders/updated", order(7000000000002, "#B260163492", {payment_gateway_names: ["valU"]})) === 200 &&
+     JSON.stringify((await db.doc("orders/7000000000002").get()).data().paymentGatewayNames) === JSON.stringify(["valU"]), "update refreshes paymentGatewayNames (fills older orders)");
   ok(u.status === "pending" && u.shippingAddress.city === "Cairo", "update leaves status + other address fields");
   ok(await post("orders/updated", order(7000000000003, "#B260163493")) === 200, "update for a missed order → 200");
   ok((await db.doc("orders/7000000000003").get()).exists, "missed order is created from the update webhook (recovery path)");
