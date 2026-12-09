@@ -135,6 +135,11 @@ async function loadRules() {
 (async () => {
   await loadRules();
   await seed();
+  // Warm the callables: the emulator spawns each function's worker on first
+  // call (slow here: metadata lookups time out), which made the first UI call
+  // racy. An unauthenticated call just gets rejected, but the worker is up.
+  await Promise.all(["login", "saveUser", "createAgent", "setOwnPasscode"].map((fn) =>
+    fetch(`http://127.0.0.1:5001/${PROJECT}/europe-west1/${fn}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: '{"data":{}}'}).catch(() => {})));
   // The page is served from a routed origin; let it reach the local emulators.
   const browser = await chromium.launch({args: ["--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessRespectPreflightResults"]});
 

@@ -93,8 +93,13 @@ async function client(uid, claims) {
   await denied(getDoc(doc(anon.db, "unknown_collection/x")), "anything outside the listed collections");
 
   // Shopify sync keeps today's access to orders + dailyStats
-  await allowed(setDoc(doc(anon.db, "orders/999"), {shopifyOrderName: "#B1"}), "Shopify sync (signed-in client) writes orders");
-  await allowed(setDoc(doc(anon.db, "dailyStats/2026-12-09_Online"), {total: 1}), "Shopify sync writes dailyStats");
+  // The Shopify sync uses the Admin SDK (bypasses rules); no browser may write orders.
+  await allowed(adb.doc("orders/999").set({shopifyOrderName: "#B1"}), "Shopify sync (Admin SDK) writes orders");
+  for (const [who, c] of [["anonymous", anon], ["staff", staff], ["super_admin", sa], ["driver", drv]]) {
+    await denied(setDoc(doc(c.db, "orders/998"), {shopifyOrderName: "#B2"}), `${who} writes orders`);
+  }
+  await denied(setDoc(doc(anon.db, "dailyStats/2026-12-09_Online"), {total: 1}), "anonymous writes dailyStats");
+  await allowed(setDoc(doc(mgr.db, "dailyStats/2026-12-09_Online"), {total: 1}), "manager writes dailyStats (admin dashboard cache)");
   await allowed(getDocs(query(collection(drv.db, "orders"), where("shopifyOrderName", "==", "#B260100001"))), "driver looks up a Shopify order");
 
   // Users

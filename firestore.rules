@@ -20,10 +20,6 @@ service cloud.firestore {
     function isAgent()   { return role() == 'agent' && request.auth.token.get('agent_id', '') != ''; }
     function myAgentId() { return request.auth.token.agent_id; }
     function isApp()     { return isStaff() || isAgent(); }
-    // The external Shopify sync (Vercel). Until it is confirmed to use the
-    // Admin SDK, it keeps exactly the access it has today (any signed-in
-    // client), limited to the two collections it writes.
-    function shopifySync() { return signedIn(); }
     function changesOnly(fields) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
     }
@@ -33,10 +29,12 @@ service cloud.firestore {
     match /user_secrets/{id}    { allow read, write: if false; }
     match /login_attempts/{id}  { allow read, write: if false; }
 
-    // ── Shopify orders: written by the external Shopify sync ─────────────
+    // ── Shopify orders: written by the external Shopify sync (Vercel),
+    //    which uses the Admin SDK (FIREBASE_PRIVATE_KEY / CLIENT_EMAIL —
+    //    confirmed 2026-12-09) and so bypasses these rules. No app writes. ──
     match /orders/{orderId} {
       allow read: if isApp();
-      allow write: if shopifySync();
+      allow write: if false;
     }
 
     // ── Handover ↔ Delivery chain (keys {order_id}_{UTC date}) ───────────
@@ -86,7 +84,7 @@ service cloud.firestore {
 
     match /dailyStats/{id} {
       allow read: if isStaff();
-      allow write: if isManager() || shopifySync();
+      allow write: if isManager();
     }
 
     match /audit_log/{id} {
