@@ -21,7 +21,8 @@ Firebase project **`bloom-online-delivery`** (separate from the branches system)
 
 ## Backend
 - **Cloud Functions** (`functions/`, europe-west1, Node 24): `login`, `saveUser`, `setOwnPasscode`,
-  `createAgent`, `setUserStatus`, `provisionUserAuth`, `selfEnrollEmail`.
+  `createAgent`, `setUserStatus`, `provisionUserAuth`, `selfEnrollEmail`, `translateAddress`
+  (Gemini, key in the `GEMINI_API_KEY` secret; model in the `GEMINI_MODEL` param, default `gemini-3.1-flash-lite`).
   Deploy one at a time, e.g. `firebase deploy --only functions:login --project bloom-online-delivery`.
 - **Firestore rules:** `firestore.rules`, published manually in the Firebase Console
   (rollback: `firestore.rules.rollback`). `firebase.json` deliberately does not deploy rules.
@@ -33,6 +34,7 @@ Firebase project **`bloom-online-delivery`** (separate from the branches system)
 node tools/check-syntax.mjs
 node tools/tests/storage-isolation.test.js
 npm i --prefix /tmp/websdk firebase@10.12.0          # once
+printf 'GEMINI_API_KEY=emulator-test-key\n' > functions/.secret.local   # once (gitignored; e2e uses a fake Gemini)
 cd functions && npm ci && npm run build && cd ..
 firebase emulators:exec --project demo-bloom-online --only auth,firestore,functions "node functions/test/emulator.test.js"
 firebase emulators:exec --project demo-bloom-online --only auth,firestore,functions "node functions/test/e2e-apps.emulator.test.js"

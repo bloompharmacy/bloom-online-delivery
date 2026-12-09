@@ -800,6 +800,11 @@
     .wa-lang button.active { background:#25D366;color:#fff; }
     .wa-tpl-row { display:flex;gap:6px;flex-wrap:wrap; }
     .wa-tpl-row a { flex:1 1 0;min-width:90px;text-align:center;margin:0; }
+    .tr-btn { min-height:30px;padding:2px 10px;margin-inline-start:6px;border:1px solid var(--info);border-radius:14px;
+      background:var(--info-bg);color:var(--info);font-size:12px;font-weight:700;vertical-align:middle; }
+    .tr-btn:disabled { opacity:.6; }
+    .tr-out { margin-top:4px;padding:6px 8px;border-radius:8px;background:var(--info-bg);color:var(--text);font-size:13px;line-height:1.6; }
+    .tr-out small { display:block;color:var(--muted);font-size:11px; }
   </style>
 </head>
 <body>
@@ -956,8 +961,9 @@
           </div>
           <div class="order-summary-row">
             <span class="order-summary-label">العنوان:</span>
-            <span class="order-summary-value" id="os-address">—</span>
+            <span class="order-summary-value"><span id="os-address" dir="auto">—</span><button type="button" class="tr-btn" id="os-tr-btn" style="display:none;">🌐 ترجمة</button></span>
           </div>
+          <div class="tr-out" id="os-tr-out" style="display:none;"></div>
           <div class="order-summary-row">
             <span class="order-summary-label">قيمة الطلب:</span>
             <span class="order-summary-value" id="os-total">—</span>
@@ -2944,6 +2950,39 @@
       try { return localStorage.getItem('bloom_os_pref_wa_lang') === 'en' ? 'en' : 'ar'; } catch (_) { return 'ar'; }
     }
 
+    /* ── Address translation (English → Arabic) via the translateAddress
+          callable. Shown only for addresses with Latin letters; the English
+          always stays; the Arabic is added underneath. ── */
+    const _trCache = {};   // address text → Arabic (this session; the server caches permanently)
+    function needsTranslation(addr) {
+      return typeof addr === 'string' && addr !== '—' && /[A-Za-z]/.test(addr);
+    }
+    function trOutHtml(arabic) {
+      return '<div class="tr-out" dir="rtl"><small>ترجمة تلقائية — راجع العنوان الأصلي</small>' + escapeHtml(arabic) + '</div>';
+    }
+    async function translateAddressText(addr, btn) {
+      if (_trCache[addr]) return _trCache[addr];
+      if (btn) { btn.disabled = true; btn.textContent = '… جارٍ الترجمة'; }
+      try {
+        const res = await httpsCallable(functions, 'translateAddress')({ address: addr });
+        const arabic = res && res.data && res.data.arabic;
+        if (!arabic) throw new Error('empty');
+        _trCache[addr] = arabic;
+        return arabic;
+      } catch (err) {
+        const code = (err && err.code) || '';
+        showToast(code === 'functions/resource-exhausted'
+          ? 'تم الوصول للحد اليومي للترجمة'
+          : 'تعذّرت الترجمة — العنوان الأصلي كما هو', 'warning');
+        if (btn) { btn.disabled = false; btn.textContent = '🌐 ترجمة'; }
+        return null;
+      }
+    }
+    function _itemAddress(key) {
+      const item = _assignedItems.find(i => i.docKey === key);
+      return item ? mapShopifyOrder(item.shopify).address : null;
+    }
+
     function renderAssignedOrders() {
       const container = document.getElementById('assigned-orders-list');
       if (!_assignedItems.length) {
@@ -2995,7 +3034,11 @@
           '<div style="font-size:13px;line-height:1.7;">' +
             '<div>👤 ' + escapeHtml(m.customerName) + '</div>' +
             '<div>📞 <span dir="ltr">' + escapeHtml(m.phone) + '</span>' + waBtn + '</div>' +
-            '<div>📍 ' + escapeHtml(m.address) + '</div>' +
+            '<div>📍 <span dir="auto">' + escapeHtml(m.address) + '</span>' +
+              ((!_routeMode && needsTranslation(m.address) && !_trCache[m.address])
+                ? '<button type="button" class="tr-btn" data-act="tr" data-key="' + escapeHtml(key) + '">🌐 ترجمة</button>' : '') +
+            '</div>' +
+            (_trCache[m.address] ? trOutHtml(_trCache[m.address]) : '') +
             (_routeMode ? '' :
             '<div style="display:flex;gap:12px;margin-top:4px;">' +
               '<span>💰 ' + escapeHtml(m.total) + '</span>' +
@@ -3041,6 +3084,13 @@
     function onAssignedListClick(e) {
       const wa = e.target.closest('a[data-act="wa"]');
       if (wa) { e.stopPropagation(); return; }           // let the link open WhatsApp
+      const tr = e.target.closest('[data-act="tr"]');
+      if (tr) {
+        e.stopPropagation();
+        const addr = _itemAddress(tr.dataset.key);
+        if (addr) translateAddressText(addr, tr).then(a => { if (a) renderAssignedOrders(); });
+        return;
+      }
       const actEl = e.target.closest('[data-act]');
       const card  = e.target.closest('.order-assign-card');
       if (!card) return;
@@ -3061,6 +3111,17 @@
       }
       const item = _assignedItems.find(i => i.docKey === key);
       if (item) selectOrderForConfirm(item.docKey, item.handover, item.shopify);
+    }
+
+    let _currentAddr = null;
+    function renderDetailTranslation() {
+      const btn = document.getElementById('os-tr-btn');
+      const out = document.getElementById('os-tr-out');
+      const ar = _currentAddr && _trCache[_currentAddr];
+      out.innerHTML = ar ? trOutHtml(ar).replace(/^<div class="tr-out" dir="rtl">|<\/div>$/g, '') : '';
+      out.style.display = ar ? '' : 'none';
+      btn.style.display = (!ar && needsTranslation(_currentAddr)) ? '' : 'none';
+      btn.disabled = false; btn.textContent = '🌐 ترجمة';
     }
 
     /** Fill the WhatsApp quick button + AR/EN templates in the order details. */
@@ -3165,6 +3226,10 @@
       document.getElementById('os-zone').textContent          = _currentZoneName || '—';
       document.getElementById('os-handover-time').textContent = handoverTs ? formatTimeArabic(handoverTs) : '—';
 
+      // Address translation (only for addresses with English text)
+      _currentAddr = address;
+      renderDetailTranslation();
+
       // Customer WhatsApp: quick greeting + AR/EN templates
       const waNum = egyptWaNumber(phone);
       _currentWa = waNum ? { num: waNum, orderNumber: waOrderNumber(handover, shopify) } : null;
@@ -3205,6 +3270,12 @@
       // --- Assigned orders list ---
       document.getElementById('btn-refresh-orders').addEventListener('click', loadAssignedOrders);
       document.getElementById('assigned-orders-list').addEventListener('click', onAssignedListClick);
+      document.getElementById('os-tr-btn').addEventListener('click', async (e) => {
+        const addr = _currentAddr;
+        if (!addr) return;
+        const a = await translateAddressText(addr, e.currentTarget);
+        if (a && addr === _currentAddr) renderDetailTranslation();
+      });
       document.getElementById('btn-route-mode').addEventListener('click', startRouteMode);
       document.getElementById('btn-route-save').addEventListener('click', () => endRouteMode(true));
       document.getElementById('btn-route-cancel').addEventListener('click', () => endRouteMode(false));
@@ -3307,7 +3378,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.1 (route ordering + customer WhatsApp)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v2.2 (route ordering + customer WhatsApp + address translation)');
 
     wireEvents();
 

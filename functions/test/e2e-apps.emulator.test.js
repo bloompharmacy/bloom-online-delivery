@@ -120,6 +120,23 @@ async function seed() {
   }
 }
 
+// Fake Gemini for translateAddress (functions/.env.demo-bloom-online points the
+// emulated function here). Replies with a fixed Arabic line per address.
+const http = require("http");
+const geminiCalls = [];
+const fakeGemini = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => { body += c; });
+  req.on("end", () => {
+    let addr = "";
+    try { const t = JSON.parse(body).contents[0].parts[0].text; addr = t.slice(t.lastIndexOf("Address:") + 8).trim(); } catch (_) {}
+    geminiCalls.push({url: req.url, key: req.headers["x-goog-api-key"], addr});
+    const arabic = /5th Settlement/i.test(addr) ? "عمارة 12، الدور 3، شقة 7، التجمع الخامس، القاهرة الجديدة" : "عنوان مترجم";
+    res.writeHead(200, {"Content-Type": "application/json"});
+    res.end(JSON.stringify({candidates: [{content: {parts: [{text: arabic}]}}]}));
+  });
+});
+
 // Step 7: run every app flow under the real firestore.rules (set NO_RULES=1 to skip).
 async function loadRules() {
   if (process.env.NO_RULES) return;
@@ -133,12 +150,13 @@ async function loadRules() {
 }
 
 (async () => {
+  await new Promise((r) => fakeGemini.listen(9911, "127.0.0.1", r));
   await loadRules();
   await seed();
   // Warm the callables: the emulator spawns each function's worker on first
   // call (slow here: metadata lookups time out), which made the first UI call
   // racy. An unauthenticated call just gets rejected, but the worker is up.
-  await Promise.all(["login", "saveUser", "createAgent", "setOwnPasscode"].map((fn) =>
+  await Promise.all(["login", "saveUser", "createAgent", "setOwnPasscode", "translateAddress"].map((fn) =>
     fetch(`http://127.0.0.1:5001/${PROJECT}/europe-west1/${fn}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: '{"data":{}}'}).catch(() => {})));
   // The page is served from a routed origin; let it reach the local emulators.
   const browser = await chromium.launch({args: ["--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessRespectPreflightResults"]});
@@ -513,7 +531,7 @@ async function loadRules() {
       await page.fill("#login-passcode", "7001");
       await page.click("#btn-login");
       ok(await waitFor(() => page.evaluate(() => document.getElementById("assigned-orders-list").innerText.includes("Omar Z"))), "6c: driver sees the assigned order");
-      await page.locator(".order-assign-card", {hasText: "Omar Z"}).locator("button").click();
+      await page.locator(".order-assign-card", {hasText: "Omar Z"}).locator('[data-act="open"]').click();
       await page.waitForTimeout(800);
       await page.click('.status-card[data-status="Returned"]');
       await page.click("#btn-submit");
@@ -664,6 +682,57 @@ async function loadRules() {
     await ctx.close();
   }
 
+  // ---------------- DRIVER UPGRADES: address translation ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    const EN = "Bldg 12, Fl 3, Apt 7, 90th St, 5th Settlement, New Cairo";
+    await db.doc("agents/DRV4").set({agent_id: "DRV4", name: "Driver Four", store_id: "Online", status: "active"});
+    await db.doc("agent_secrets/DRV4").set({agent_id: "DRV4", store_id: "Online", password: "7004"});
+    const mk = async (id, addr) => {
+      await db.doc(`orders/9${id}`).set({shopifyOrderName: "#B" + id, total_price: "50", customer: {first_name: "C", last_name: id, phone: "01011111111"},
+        shipping_address: {address1: addr}, line_items: [{}]});
+      await db.doc(`handover_log/${id}_${today}`).set({order_id: id, store_id: "Online", agent_id: "DRV4", zone_name: "Line 2", status: "Handed Over", handover_ts: T});
+    };
+    await mk("260160001", EN);
+    await mk("260160002", "عمارة ٥ شارع النصر المعادي");
+    await mk("260160003", "bldg 12,  fl 3, apt 7 , 90th st, 5th settlement, new cairo");   // same address, other spacing/case
+    // Unauthenticated callers are refused before any Gemini call
+    const anonRes = await fetch(`http://127.0.0.1:5001/${PROJECT}/europe-west1/translateAddress`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({data: {address: EN}})});
+    ok(anonRes.status !== 200 && geminiCalls.length === 0, "translate: refused without a signed-in app user");
+
+    const {ctx, page, errors} = await newPage(browser);
+    await page.goto(ORIGIN + "delivery.html");
+    await ready(page, "delivery.html");
+    await page.fill("#login-passcode", "7004");
+    await page.click("#btn-login");
+    const card = (id) => `.order-assign-card[data-key^="${id}"]`;
+    ok(await waitFor(async () => (await page.$$("#assigned-orders-list .order-assign-card")).length === 3), "translate: driver sees 3 orders");
+    ok(!!(await page.$(card("260160001") + ' [data-act="tr"]')), "translate: button on an English address");
+    ok(!(await page.$(card("260160002") + ' [data-act="tr"]')), "translate: no button on an Arabic-only address");
+    await page.click(card("260160001") + ' [data-act="tr"]');
+    ok(await waitFor(async () => ((await page.evaluate((c) => (document.querySelector(c + " .tr-out") || {}).innerText || "", card("260160001"))) || "").includes("التجمع الخامس")), "translate: Arabic shown under the address");
+    const cardText = await page.evaluate((c) => document.querySelector(c).innerText, card("260160001"));
+    ok(cardText.includes(EN), "translate: original English address still shown");
+    ok(!(await visible(page, "#delivery-confirm-phase")), "translate: tapping Translate does not open the order");
+    ok(geminiCalls.length === 1 && geminiCalls[0].key === "emulator-test-key" && /models\/gemini-3\.1-flash-lite:generateContent/.test(geminiCalls[0].url) && geminiCalls[0].addr === EN, "translate: one Gemini call with the secret key + model " + JSON.stringify(geminiCalls));
+    const cache = await db.collection("address_translations").get();
+    ok(cache.size === 1 && cache.docs[0].get("arabic").includes("التجمع الخامس") && cache.docs[0].id.length === 64, "translate: cached by address hash");
+    // Same address with different spacing/case → served from the cache, no new Gemini call
+    await page.click(card("260160003") + ' [data-act="tr"]');
+    ok(await waitFor(() => page.evaluate((c) => !!document.querySelector(c + " .tr-out"), card("260160003"))), "translate: normalised duplicate translated");
+    ok(geminiCalls.length === 1, "translate: duplicate address served from the cache (no 2nd Gemini call)");
+    // Order details: translation shown again from the session cache
+    await page.click(card("260160001") + ' [data-act="open"]');
+    ok(await waitFor(() => visible(page, "#os-tr-out")) && !(await visible(page, "#os-tr-btn")), "translate: details show the Arabic, no extra button");
+    await page.click("#btn-back-to-list");
+    await page.click(card("260160002") + ' [data-act="open"]');
+    ok(await waitFor(async () => !(await visible(page, "#os-tr-btn")) && !(await visible(page, "#os-tr-out"))), "translate: no Translate in details for an Arabic address");
+    ok((await db.collection("translate_quota").get()).size === 1, "translate: per-driver daily quota counted");
+    ok(errors.length === 0, "translate: no page errors " + errors.join(" | "));
+    await ctx.close();
+  }
+
   // ---------------- PASSCODE RESET (Step 6a) ----------------
   {
     const {ctx, page} = await newPage(browser);
@@ -715,6 +784,7 @@ async function loadRules() {
 
   ok(permissionErrors.length === 0, "rules: no app hit a permission error" + (permissionErrors.length ? "\n  " + permissionErrors.join("\n  ") : ""));
   await browser.close();
+  fakeGemini.close();
   console.log(fails ? `\n${fails} of ${n} FAILED` : `\nALL ${n} PASSED`);
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
