@@ -11,6 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
   <script src="https://unpkg.com/@zxing/library@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -186,6 +187,22 @@
     @keyframes tOut{to{opacity:0;transform:translateY(10px)}}
     .tab-panel { display:none; } .tab-panel.active { display:block; }
     .empty-state { text-align:center; padding:32px 16px; color:var(--muted); font-size:14px; }
+    /* History detail expansion panel */
+    .history-item { cursor: pointer; }
+    .history-detail { margin-top:10px; padding-top:10px; border-top:1px solid var(--border); display:none; }
+    .history-detail.open { display:block; animation:fadeIn .15s ease; }
+    .detail-row { display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:6px; flex-wrap:wrap; }
+    .detail-section { margin-top:10px; padding-top:8px; border-top:1px dashed var(--border); }
+    .detail-section-title { font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.5px; margin-bottom:6px; }
+    .settlement-badge { display:inline-block; padding:5px 14px; border-radius:var(--radius-full); font-size:12px; font-weight:700; }
+    .badge-settled { background:#d1fae5; color:#065f46; }
+    .badge-pending { background:#fef3c7; color:#92400e; }
+    .btn-wa { display:inline-flex; align-items:center; gap:4px; padding:4px 12px; background:#25D366; color:#fff; border-radius:var(--radius-full); font-size:12px; font-weight:600; text-decoration:none; flex-shrink:0; }
+    /* SweetAlert2 — Bloom theme overrides */
+    .bloom-swal { border-radius:var(--radius-lg) !important; font-family:'DM Sans',sans-serif !important; }
+    .bloom-swal h2 { font-family:'Sora',sans-serif !important; font-weight:700 !important; color:var(--text) !important; }
+    .bloom-swal .swal2-html-container { color:var(--muted) !important; font-size:14px !important; line-height:1.6 !important; }
+    .bloom-swal .swal2-confirm, .bloom-swal .swal2-cancel { font-family:'Sora',sans-serif !important; font-weight:600 !important; border-radius:var(--radius-full) !important; padding:11px 26px !important; box-shadow:none !important; }
   </style>
 </head>
 <body>
@@ -421,6 +438,13 @@ function forceExpireSession() {
   if (!session) return;
   showToast('Session expired — please log in again', 'warning');
   handleLogout();
+}
+
+// ── HTML-escape helper (used in history detail rendering) ─────────────────────
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 // Return today's date as YYYY-MM-DD in the user's LOCAL timezone.
@@ -1348,7 +1372,14 @@ async function submitHandover() {
   // (Delivered / Partially Delivered) must remain blocked as a true duplicate.
   const REENTERABLE_STATUSES = ['Returned', 'No Answer', 'Postponed', 'Voided'];
 
-  for (const o of orders) {
+  // Per-order commit (ported from branches). Each order keeps its OWN
+  // transaction so the duplicate check + writes stay atomic per order; orders
+  // run in bounded parallel instead of one serial round-trip at a time.
+  // Order IDs are de-duplicated in addCurrentOrder(), so every transaction
+  // touches DISTINCT documents → zero cross-order contention.
+  // ONLINE: key and payload are unchanged ({order_id}_{UTC date}, zone_name) —
+  // delivery.html and the admin payout read handover_log by this key.
+  async function commitOneOrder(o) {
     const todayKey = o.order_id + '_' + todayUTC;
     const orderRef = doc(db, 'handover_log', todayKey);
     const indexRef = doc(db, 'order_index',  todayKey);
@@ -1366,52 +1397,57 @@ async function submitHandover() {
       notes:       notes,
     };
 
-    try {
-      // runTransaction makes the duplicate-check read and the writes atomic.
-      // Firestore's optimistic locking retries on contention; on retry the
-      // now-existing indexSnap will be seen and status checked correctly.
-      await runTransaction(db, async (tx) => {
-        const indexSnap = await tx.get(indexRef);
+    // runTransaction makes the duplicate-check read and the writes atomic.
+    await runTransaction(db, async (tx) => {
+      const indexSnap = await tx.get(indexRef);
 
-        if (!indexSnap.exists()) {
-          // ── First entry today ─────────────────────────────────────────────
-          tx.set(indexRef, { first_seen_ts: serverTimestamp(), store_id: session.store_id, date: todayUTC });
-          tx.set(orderRef, handoverPayload);
-          return;
+      if (!indexSnap.exists()) {
+        // ── First entry today ─────────────────────────────────────────────
+        tx.set(indexRef, { first_seen_ts: serverTimestamp(), store_id: session.store_id, date: todayUTC });
+        tx.set(orderRef, handoverPayload);
+        return;
+      }
+
+      // ── Order seen before today — check current handover status ──────────
+      const prevSnap = await tx.get(orderRef);
+      if (prevSnap.exists()) {
+        const prevData   = prevSnap.data();
+        const prevStatus = prevData.status || '';
+        const isVoided   = !!prevData.isVoided;
+
+        if (!REENTERABLE_STATUSES.includes(prevStatus) && !isVoided) {
+          // Still active or successfully delivered — hard duplicate.
+          throw new Error('DUPLICATE');
         }
+      }
+      // Previous attempt ended in a terminal/failed status (or handover_log
+      // doc was somehow missing). Allow re-entry as a fresh attempt.
+      const retryKey = o.order_id + '_' + todayUTC + '_r' + Date.now();
+      const retryRef = doc(db, 'handover_log', retryKey);
+      tx.set(retryRef, handoverPayload);
+      // order_index is NOT updated — it keeps tracking the first entry date.
+    });
+  }
 
-        // ── Order seen before today — check current handover status ──────────
-        const prevSnap = await tx.get(orderRef);
-        if (prevSnap.exists()) {
-          const prevData   = prevSnap.data();
-          const prevStatus = prevData.status || '';
-          const isVoided   = !!prevData.isVoided;
-
-          if (!REENTERABLE_STATUSES.includes(prevStatus) && !isVoided) {
-            // Still active or successfully delivered — hard duplicate.
-            throw new Error('DUPLICATE');
-          }
-        }
-        // Previous attempt ended in a terminal/failed status (or handover_log
-        // doc was somehow missing). Allow re-entry as a fresh attempt.
-        // A timestamped suffix makes the new key unique while the original
-        // index doc stays intact (order_index UPDATE is disallowed by rules).
-        const retryKey = o.order_id + '_' + todayUTC + '_r' + Date.now();
-        const retryRef = doc(db, 'handover_log', retryKey);
-        tx.set(retryRef, handoverPayload);
-        // order_index is NOT updated — it keeps tracking the first entry date.
-      });
-      saved.push(o.order_id);
-    } catch (e) {
-      if (e.message === 'DUPLICATE') {
+  // Bounded-parallel execution. Promise.allSettled never rejects, so each
+  // order's outcome is bucketed independently (saved / duplicates).
+  const HANDOVER_COMMIT_CONCURRENCY = 8;
+  for (let i = 0; i < orders.length; i += HANDOVER_COMMIT_CONCURRENCY) {
+    const chunk = orders.slice(i, i + HANDOVER_COMMIT_CONCURRENCY);
+    const results = await Promise.allSettled(chunk.map(commitOneOrder));
+    results.forEach((res, j) => {
+      const o = chunk[j];
+      if (res.status === 'fulfilled') {
+        saved.push(o.order_id);
+      } else if (res.reason && res.reason.message === 'DUPLICATE') {
         duplicates.push(o.order_id);
       } else {
         // Network / rules error — surface via the duplicate bucket so the
         // user knows which order IDs need attention.
-        console.error('[handover submit]', o.order_id, e);
+        console.error('[handover submit]', o.order_id, res.reason);
         duplicates.push(o.order_id);
       }
-    }
+    });
   }
 
   hideLoader();
@@ -1533,7 +1569,7 @@ async function loadHistory() {
     hideLoader();
     if (usedFallback) showToast('Index not deployed — results may be incomplete for large date ranges', 'warning');
     renderHistory(data);
-    setTimeout(wireHistoryDeleteButtons, 50);
+    setTimeout(() => { wireHistoryDeleteButtons(); wireHistoryItemExpansion(); }, 50);
   } catch(e) {
     hideLoader();
     showToast('Error: ' + e.message, 'error');
@@ -1573,7 +1609,7 @@ function renderHistory(data) {
       const deleteBtn = canDelete
         ? '<button class="btn-delete-order" data-id="' + (r.id||r.order_id) + '" title="Delete">✕</button>'
         : '';
-      return '<div class="history-item" data-id="' + (r.id||r.order_id) + '">' +
+      return '<div class="history-item" data-id="' + escapeHtml(r.id||r.order_id) + '" data-agent-id="' + escapeHtml(r.agent_id||'') + '" data-status="' + escapeHtml(r.status||'') + '">' +
         '<div class="history-top">' +
           '<span class="history-id">' + r.order_id + '</span>' +
           '<div style="display:flex;gap:6px;align-items:center">' +
@@ -1594,6 +1630,8 @@ function wireHistoryDeleteButtons() {
   if (!canDelete) return;
 
   document.querySelectorAll('.btn-delete-order').forEach(btn => {
+    if (btn.dataset.wired) return;   // wire once per rendered button
+    btn.dataset.wired = '1';
     btn.addEventListener('click', async function(e) {
       e.stopPropagation();
       const docId = this.dataset.id;            // format: "order_id_YYYY-MM-DD"
@@ -1608,18 +1646,32 @@ function wireHistoryDeleteButtons() {
           const driverStatus = confirmSnap.data().status || 'Unknown';
           const isDelivered  = ['Delivered', 'Partially Delivered'].includes(driverStatus);
           if (isDelivered) {
-            alert('⚠ A driver has DELIVERED this order (' + driverStatus + ').\n\n' +
-                  'Deletion is not allowed here — it would corrupt revenue and SLA reports.\n\n' +
-                  '✅ To cancel it: open the Manager Dashboard (admin.html) → Orders tab → find the order → click "✕ Void" with a reason.');
+            await bloomAlert({
+              title: 'Order Already Delivered',
+              icon: 'error',
+              html: 'A driver has <b>DELIVERED</b> this order (' + escapeHtml(driverStatus) + ').<br><br>' +
+                    'Deletion is not allowed here — it would corrupt revenue and SLA reports.<br><br>' +
+                    '✅ To cancel it: open the <b>Online Delivery Manager</b> → Orders tab → find the order → click <b>“✕ Void”</b> with a reason.'
+            });
           } else {
-            alert('⚠ A driver has already processed this order (Status: ' + driverStatus + ').\n\n' +
-                  'Cannot delete from the Handover App once a driver has submitted an outcome.\n\n' +
-                  '✅ To void it: open the Manager Dashboard (admin.html) → Orders tab → find the order → click "✕ Void".\n\n' +
-                  '✅ To re-assign for another attempt: simply enter the same Order ID again in the Handover App — the system will allow it since this attempt ended in ' + driverStatus + '.');
+            await bloomAlert({
+              title: 'Order Already Processed',
+              icon: 'warning',
+              html: 'A driver has already processed this order (Status: <b>' + escapeHtml(driverStatus) + '</b>).<br><br>' +
+                    'Cannot delete from the Handover App once a driver has submitted an outcome.<br><br>' +
+                    '✅ To void it: open the <b>Online Delivery Manager</b> → Orders tab → click <b>“✕ Void”</b>.<br><br>' +
+                    '✅ To re-assign for another attempt: simply enter the same Order ID again — the system will allow it since this attempt ended in ' + escapeHtml(driverStatus) + '.'
+            });
           }
           return;
         }
-        if (!confirm('Delete order ' + docId + '?\n\nThis cannot be undone.')) return;
+        const confirmed = await bloomConfirm({
+          title: 'Delete Order?',
+          icon: 'warning',
+          html: 'Order <b>' + escapeHtml(docId) + '</b> will be permanently removed.<br>This cannot be undone.',
+          confirmText: 'Delete'
+        });
+        if (!confirmed) return;
         showLoader('Deleting...');
         const { deleteDoc } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
         await deleteDoc(doc(db, 'handover_log', docId));
@@ -1642,7 +1694,134 @@ function wireHistoryDeleteButtons() {
   // Wire the manager-only "Delete all filtered" header button (rendered only
   // when there are rows AND role is store_admin — see renderHistory)
   const btnAll = document.getElementById('btn-delete-all-filtered');
-  if (btnAll) btnAll.addEventListener('click', deleteAllFiltered);
+  if (btnAll && !btnAll.dataset.wired) { btnAll.dataset.wired = '1'; btnAll.addEventListener('click', deleteAllFiltered); }
+}
+
+function wireHistoryItemExpansion() {
+  document.querySelectorAll('.history-item').forEach(item => {
+    // Wire each rendered row once (two quick loadHistory() calls would
+    // otherwise attach two handlers and the second click would re-close it).
+    if (item.dataset.wired) return;
+    item.dataset.wired = '1';
+    item.addEventListener('click', function(e) {
+      if (e.target.closest('.btn-delete-order')) return; // let delete button handle itself
+      const id      = this.dataset.id;
+      const agentId = this.dataset.agentId;
+      const status  = this.dataset.status;
+      toggleOrderDetail(id, agentId, status, this);
+    });
+  });
+}
+
+async function toggleOrderDetail(docId, agentId, status, containerEl) {
+  // If panel already exists, just toggle visibility
+  const existing = containerEl.querySelector('.history-detail');
+  if (existing) {
+    existing.classList.toggle('open');
+    return;
+  }
+
+  // Create and attach panel, then populate asynchronously
+  const detail = document.createElement('div');
+  detail.className = 'history-detail open';
+  detail.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:4px 0">Loading details…</div>';
+  containerEl.appendChild(detail);
+
+  try {
+    // Parallel fetch: agent doc (for phone) + delivery confirmation
+    const [agentSnap, confirmSnap] = await Promise.all([
+      agentId ? getDoc(doc(db, 'agents', agentId)) : Promise.resolve(null),
+      getDoc(doc(db, 'delivery_confirm', docId))
+    ]);
+
+    const agentData   = agentSnap && agentSnap.exists() ? agentSnap.data() : {};
+    const confirmData = confirmSnap.exists() ? confirmSnap.data() : null;
+    const phone       = agentData.phone || agentData.phone_number || '';
+
+    let html = '';
+
+    // ── (a) Driver contact + click-to-dial + WhatsApp link ───────────────────
+    html += '<div class="detail-section-title">Driver Contact</div>';
+    if (phone) {
+      const waNumber = String(phone).replace(/\D/g, '');
+      // Raw number itself is tappable → native dialer via tel: URI scheme.
+      html += '<div class="detail-row">📞 ' +
+        '<a href="tel:' + escapeHtml(waNumber) + '" style="font-weight:600;color:var(--info);text-decoration:none">' + escapeHtml(phone) + '</a>' +
+        '<a class="btn-wa" href="https://wa.me/' + waNumber + '" target="_blank" rel="noopener noreferrer">💬 WhatsApp</a>' +
+        '</div>';
+    } else {
+      html += '<div style="font-size:12px;color:var(--muted)">No contact number on file</div>';
+    }
+
+    // ── (b) Delivery performance metrics (Delivered orders only) ─────────────
+    // ONLINE: partial deliveries collect money too, so they show the same details.
+    if ((status === 'Delivered' || status === 'Partially Delivered') && confirmData) {
+      html += '<div class="detail-section">';
+      html += '<div class="detail-section-title">Delivery Details</div>';
+
+      const rawTs = confirmData.delivery_ts || confirmData.completed_at || confirmData.confirm_ts || confirmData.timestamp;
+      if (rawTs) {
+        const tsStr = rawTs.toDate ? rawTs.toDate().toLocaleString('en-GB') : String(rawTs);
+        html += '<div class="detail-row">🕐 Completed: <strong>' + escapeHtml(tsStr) + '</strong></div>';
+      }
+
+      // Elapsed delivery duration = completion − handover. handover_ts comes from
+      // the already-cached history dataset (no extra Firestore read). Both are
+      // Firestore Timestamps; guard against missing/invalid values.
+      const _histRec = (window._currentHistoryData || []).find(r => (r.id || r.order_id) === docId);
+      const _handoverTs = _histRec && _histRec.handover_ts;
+      if (rawTs && rawTs.toDate && _handoverTs && _handoverTs.toDate) {
+        const diffMs = rawTs.toDate().getTime() - _handoverTs.toDate().getTime();
+        if (diffMs >= 0) {
+          const totalMin = Math.round(diffMs / 60000);
+          let durStr;
+          if (totalMin < 60) {
+            durStr = totalMin + ' minute' + (totalMin === 1 ? '' : 's');
+          } else {
+            const h = Math.floor(totalMin / 60);
+            const m = totalMin % 60;
+            durStr = h + ' hr' + (h === 1 ? '' : 's') + (m ? ' ' + m + ' min' : '');
+          }
+          html += '<div class="detail-row">⏱ Duration/Time Taken: <strong>' + escapeHtml(durStr) + '</strong></div>';
+        }
+      }
+
+      // ONLINE: delivery.html writes the amount as `amount_collected`.
+      const amount = confirmData.amount_collected ?? confirmData.collected_amount ?? confirmData.amount ?? confirmData.cash_amount ?? null;
+      if (amount !== null && amount !== undefined) {
+        html += '<div class="detail-row">💰 Collected: <strong>' + escapeHtml(String(amount)) + ' EGP</strong></div>';
+      }
+
+      const payMethod = confirmData.payment_method || confirmData.payment_type || confirmData.pay_method || '';
+      if (payMethod) {
+        html += '<div class="detail-row">💳 Payment: <strong>' + escapeHtml(payMethod) + '</strong></div>';
+      }
+
+      const driverNotes = confirmData.notes || confirmData.driver_notes || confirmData.comment || '';
+      if (driverNotes) {
+        html += '<div class="detail-row">📝 Notes: <em>' + escapeHtml(driverNotes) + '</em></div>';
+      }
+
+      html += '</div>';
+    }
+
+    // ── (c) Cashier settlement status ────────────────────────────────────────
+    if (confirmData) {
+      const settled = confirmData.settled === true ||
+                      confirmData.cash_settled === true ||
+                      confirmData.settlement_status === 'settled';
+      html += '<div class="detail-section">' +
+        '<div class="detail-section-title">Settlement</div>' +
+        '<span class="settlement-badge ' + (settled ? 'badge-settled' : 'badge-pending') + '">' +
+        (settled ? '✅ Settled' : '⏳ Pending Settlement') +
+        '</span></div>';
+    }
+
+    detail.innerHTML = html || '<div style="color:var(--muted);font-size:12px">No additional details available</div>';
+  } catch(err) {
+    detail.innerHTML = '<div style="color:var(--error);font-size:12px">Failed to load details</div>';
+    console.error('[toggleOrderDetail]', err);
+  }
 }
 
 async function deleteAllFiltered() {
@@ -1666,11 +1845,16 @@ async function deleteAllFiltered() {
       .map(r => r.order_id);
     hideLoader();
     if (confirmedIds.length > 0) {
-      alert('⚠ Cannot bulk-delete.\n\n' +
-            confirmedIds.length + ' of these orders are already DELIVERED:\n' +
-            confirmedIds.slice(0, 10).join(', ') + (confirmedIds.length > 10 ? '...' : '') + '\n\n' +
-            'Deleting confirmed orders would corrupt reports. Use admin.html to void them, ' +
-            'or narrow your filter to only "Handed Over" records.');
+      await bloomAlert({
+        title: 'Cannot Bulk-Delete',
+        icon: 'error',
+        html: '<b>' + confirmedIds.length + '</b> of these orders are already <b>DELIVERED</b>:<br>' +
+              '<span style="font-family:monospace;font-size:13px">' +
+              escapeHtml(confirmedIds.slice(0, 10).join(', ')) + (confirmedIds.length > 10 ? '…' : '') +
+              '</span><br><br>' +
+              'Deleting confirmed orders would corrupt reports. Use the Online Delivery Manager to void them, ' +
+              'or narrow your filter to only “Handed Over” records.'
+      });
       return;
     }
   } catch(err) {
@@ -1679,7 +1863,13 @@ async function deleteAllFiltered() {
     return;
   }
 
-  if (!confirm('Delete all ' + data.length + ' filtered records?\n\nThis cannot be undone.')) return;
+  const confirmedAll = await bloomConfirm({
+    title: 'Delete All Filtered?',
+    icon: 'warning',
+    html: 'All <b>' + data.length + '</b> filtered records will be permanently removed.<br>This cannot be undone.',
+    confirmText: 'Delete all ' + data.length
+  });
+  if (!confirmedAll) return;
   showLoader('Deleting ' + data.length + ' records...');
   try {
     const { deleteDoc } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
@@ -1717,6 +1907,51 @@ function showToast(msg, type = 'info') {
   const t = document.createElement('div');
   t.className = 'toast ' + type; t.textContent = msg;
   w.appendChild(t); setTimeout(() => { if (t.parentNode) t.parentNode.removeChild(t); }, 3200);
+}
+
+// ── SweetAlert2 — Bloom-styled dialogs ────────────────────────────────────────
+// Centralized config so every popup matches the Bloom palette (#b22025) and
+// typography (Sora). Falls back to native dialogs if Swal failed to load
+// (e.g. offline / CDN blocked) so the deletion workflow never breaks.
+const BLOOM_RED = '#b22025';
+
+// Confirmation dialog → resolves true if the user confirms.
+async function bloomConfirm({ title, html, confirmText = 'Delete', icon = 'warning' }) {
+  if (typeof Swal === 'undefined') {
+    return Promise.resolve(window.confirm((title || '') + '\n\n' + (html || '').replace(/<[^>]*>/g, '')));
+  }
+  const res = await Swal.fire({
+    title,
+    html,
+    icon,
+    showCancelButton: true,
+    confirmButtonText: confirmText,
+    cancelButtonText: 'Cancel',
+    confirmButtonColor: BLOOM_RED,
+    cancelButtonColor: '#6b7280',
+    reverseButtons: true,
+    focusCancel: true,
+    buttonsStyling: true,
+    customClass: { popup: 'bloom-swal' }
+  });
+  return res.isConfirmed;
+}
+
+// Informational / blocking warning dialog (no choice — just acknowledge).
+async function bloomAlert({ title, html, icon = 'warning' }) {
+  if (typeof Swal === 'undefined') {
+    window.alert((title || '') + '\n\n' + (html || '').replace(/<[^>]*>/g, ''));
+    return;
+  }
+  await Swal.fire({
+    title,
+    html,
+    icon,
+    confirmButtonText: 'Got it',
+    confirmButtonColor: BLOOM_RED,
+    buttonsStyling: true,
+    customClass: { popup: 'bloom-swal' }
+  });
 }
 </script>
 </body>
