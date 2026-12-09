@@ -1,0 +1,16 @@
+{
+  "id": "./portal.html",
+  "name": "Bloom Online Manager",
+  "short_name": "Bloom Online",
+  "description": "Bloom Pharmacy online store: delivery manager, handover and driver apps.",
+  "start_url": "./portal.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#b22025",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

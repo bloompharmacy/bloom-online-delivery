@@ -351,6 +351,38 @@ async function seed() {
     await ctx.close();
   }
 
+  // ---------------- PWA + PORTAL BUTTONS (Step 5) ----------------
+  {
+    const man = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
+    const sizeOf = (f) => { const b = fs.readFileSync(path.join(ROOT, f)); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+    ok(man.name === "Bloom Online Manager" && man.start_url === "./portal.html" && man.scope === "./", "pwa: manifest names Bloom Online Manager, starts at the portal, scoped to this app");
+    const want = {"192x192": [192, 192], "512x512": [512, 512]};
+    ok(man.icons.every((i) => fs.existsSync(path.join(ROOT, i.src)) && JSON.stringify(sizeOf(i.src)) === JSON.stringify(want[i.sizes])), "pwa: every manifest icon exists, is square and matches its declared size");
+    ok(man.icons.some((i) => i.sizes === "192x192") && man.icons.some((i) => i.sizes === "512x512" && i.purpose === "any") && man.icons.some((i) => i.purpose === "maskable"), "pwa: 192 + 512 + maskable icons declared");
+    for (const f of ["portal.html", "admin.html", "handover.html"]) {
+      const h = fs.readFileSync(path.join(ROOT, f), "utf8");
+      ok(h.includes('<link rel="manifest" href="manifest.json">') && h.includes('href="icons/apple-touch-icon.png"'), `pwa: ${f} links the manifest + square touch icon`);
+    }
+    const adminHtml = fs.readFileSync(path.join(ROOT, "admin.html"), "utf8");
+    ok(!/bloom-customercare/.test(adminHtml), "admin: no link to the Customer Care app anywhere");
+  }
+  {
+    const {ctx, page} = await newPage(browser);
+    ok(await portalLogin(page, "mgr@bloom.test"), "portal (step 5): manager signed in");
+    await page.click("#cards a[href='./handover.html']");
+    ok(await waitFor(() => visible(page, ".btn-portal")), "handover: Portal button shown in the top bar");
+    await page.click(".btn-portal");
+    ok(await waitFor(() => visible(page, "#cards")) && page.url().endsWith("portal.html"), "handover: Portal button returns to Bloom Online Manager (still signed in)");
+    await page.click("#cards a[href='./admin.html']");
+    ok(await waitFor(() => page.evaluate(() => document.getElementById("view-app").classList.contains("active"))), "admin: opened from the portal (auto-login)");
+    ok(await visible(page, ".nav-item[data-external='portal']"), "admin: Portal item in the sidebar");
+    const navTxt = await page.evaluate(() => document.querySelector(".sidebar, nav, aside") ? document.querySelector(".sidebar, nav, aside").innerText : document.body.innerText);
+    ok(!/customer care/i.test(navTxt), "admin: no Customer Care item in the sidebar");
+    await page.click(".nav-item[data-external='portal']");
+    ok(await waitFor(() => visible(page, "#cards")) && page.url().endsWith("portal.html"), "admin: Portal item returns to Bloom Online Manager");
+    await ctx.close();
+  }
+
   await browser.close();
   console.log(fails ? `\n${fails} of ${n} FAILED` : `\nALL ${n} PASSED`);
   process.exit(fails ? 1 : 0);
