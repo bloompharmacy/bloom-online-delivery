@@ -168,7 +168,7 @@
 
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, signInAnonymously, signInWithCustomToken, signOut, onAuthStateChanged, sendPasswordResetEmail }
+import { getAuth, signInAnonymously, signInWithCustomToken, signOut, onAuthStateChanged, sendSignInLinkToEmail }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
 
@@ -345,15 +345,16 @@ $('forgotBtn').addEventListener('click', () => {
   if (!$('forgotForm').classList.contains('hidden')) $('resetEmail').focus();
 });
 
-// The emailed link opens reset-passcode.html (custom action URL configured in
-// the Firebase Console), where the user chooses a new passcode.
+// The emailed link is Firebase's email sign-in link; it opens
+// reset-passcode.html, where the user chooses a new passcode.
 $('forgotForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const email = ($('resetEmail').value || '').trim();
   showLoginMsg('', '');
   if (!email) { showLoginMsg('Enter the email on your Bloom account.', 'err'); return; }
   try {
-    await sendPasswordResetEmail(auth, email, { url: new URL('portal.html', location.href).href });
+    try { localStorage.setItem('bloom_os_reset_email', email); } catch (_) {}
+    await sendSignInLinkToEmail(auth, email, { url: new URL('reset-passcode.html', location.href).href, handleCodeInApp: true });
   } catch (_) { /* never reveal whether an email is registered */ }
   showLoginMsg('If that email has a Bloom account, a reset link is on its way.', 'ok');
   $('forgotForm').classList.add('hidden');

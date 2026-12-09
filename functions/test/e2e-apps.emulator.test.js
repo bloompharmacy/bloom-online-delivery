@@ -414,10 +414,13 @@ async function seed() {
     await page.click("#sendResetBtn");
     ok(await waitFor(() => page.evaluate(() => /reset link/i.test(document.getElementById("loginMsg").textContent))), "reset: portal sends the reset link (neutral message)");
     const oob = await (await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT}/oobCodes`)).json();
-    const code = (oob.oobCodes || []).filter((o) => o.email === "staff1@bloom.test" && o.requestType === "PASSWORD_RESET").pop();
-    ok(!!code, "reset: Firebase reset email generated for the account");
-    await page.goto(ORIGIN + "reset-passcode.html?mode=resetPassword&oobCode=" + encodeURIComponent(code.oobCode));
-    ok(await waitFor(() => visible(page, "#resetForm")) && (await page.evaluate(() => document.getElementById("sub").textContent)).includes("staff1@bloom.test"), "reset page: shows the account email");
+    const code = (oob.oobCodes || []).filter((o) => o.email === "staff1@bloom.test" && o.requestType === "EMAIL_SIGNIN").pop();
+    ok(!!code, "reset: Firebase email sign-in link generated for the account");
+    const linkApiKey = new URL(code.oobLink).searchParams.get("apiKey");
+    const resetUrl = ORIGIN + "reset-passcode.html?mode=signIn&oobCode=" + encodeURIComponent(code.oobCode) + "&apiKey=" + encodeURIComponent(linkApiKey);
+    await page.goto(resetUrl);
+    ok(await waitFor(() => visible(page, "#resetForm")) && (await page.evaluate(() => document.getElementById("sub").textContent)).includes("staff1@bloom.test"), "reset page: shows the remembered account email");
+    ok(!(await visible(page, "#emailField")), "reset page: email field hidden when the email is remembered");
     await page.fill("#pc1", "4242"); await page.fill("#pc2", "4243");
     await page.click("#saveBtn");
     ok(await waitFor(() => page.evaluate(() => /do not match/.test(document.getElementById("msg").textContent))), "reset page: mismatched passcodes refused");
@@ -425,8 +428,20 @@ async function seed() {
     await page.click("#saveBtn");
     ok(await waitFor(() => page.evaluate(() => /saved/i.test(document.getElementById("sub").textContent))), "reset page: new passcode saved");
     ok((await page.evaluate(() => document.getElementById("msg").textContent)).includes("staff1"), "reset page: tells the user their username");
-    await page.goto(ORIGIN + "reset-passcode.html?mode=resetPassword&oobCode=" + encodeURIComponent(code.oobCode));
-    ok(await waitFor(() => page.evaluate(() => /expired or was already used/.test(document.getElementById("sub").textContent))), "reset page: a used link cannot be reused");
+    ok(!(await page.evaluate(() => localStorage.getItem("bloom_os_reset_email"))), "reset page: remembered email cleared after use");
+    {
+      // Opened on another device (no remembered email): asks for the email; a used link is refused.
+      const other = await newPage(browser);
+      await other.page.goto(resetUrl);
+      ok(await waitFor(() => visible(other.page, "#emailField")), "reset page: asks for the email when it is not remembered");
+      await other.page.fill("#resetEmail", "staff1@bloom.test");
+      await other.page.fill("#pc1", "515151"); await other.page.fill("#pc2", "515151");
+      await other.page.click("#saveBtn");
+      ok(await waitFor(() => other.page.evaluate(() => /expired or was already used/.test(document.getElementById("msg").textContent))), "reset page: a used link cannot be reused");
+      await other.ctx.close();
+    }
+    await page.goto(ORIGIN + "reset-passcode.html");
+    ok(await waitFor(() => page.evaluate(() => /not a valid passcode reset link/.test(document.getElementById("sub").textContent))), "reset page: a bare URL is rejected");
     await page.goto(ORIGIN + "handover.html");
     await ready(page, "handover.html");
     await page.fill("#username-input", "staff1"); await page.fill("#passcode-input", "3333");

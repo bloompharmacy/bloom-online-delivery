@@ -109,6 +109,10 @@
     <div class="login-sub" id="sub">Checking your reset link…</div>
 
     <form id="resetForm" class="hidden" autocomplete="off">
+      <div class="field hidden" id="emailField">
+        <label for="resetEmail">Email this link was sent to</label>
+        <input type="email" id="resetEmail" autocomplete="email">
+      </div>
       <div class="field">
         <label for="pc1">New passcode (4–10 digits)</label>
         <input type="password" id="pc1" inputmode="numeric" maxlength="10" autocomplete="new-password" required>
@@ -126,17 +130,15 @@
 
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { initializeAuth, inMemoryPersistence, verifyPasswordResetCode, confirmPasswordReset,
-  signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { initializeAuth, inMemoryPersistence, isSignInWithEmailLink, signInWithEmailLink, signOut }
+  from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
 
-/* Step 6a — "Set new passcode" page. Firebase's password-reset email links here
-   (custom action URL: Firebase Console → Authentication → Templates → Password
-   reset). The reset code proves the person owns the account's mailbox:
-     1. confirm the code with a throwaway random password,
-     2. sign in with email + that password (fresh sign-in),
-     3. setOwnPasscode() hashes the new passcode server-side, replaces the
-        throwaway password and ends every existing session.
+/* Step 6a — "Set new passcode" page. "Forgot passcode?" and the admin's
+   "Send Reset Link" send Firebase's email SIGN-IN link, whose continue URL is
+   this page (no email-template change needed). Signing in with that link
+   proves the person owns the account's mailbox; setOwnPasscode() then hashes
+   the new passcode server-side and ends every existing session.
    Runs in its own in-memory auth app ('passcode-reset'), so it never touches
    the sign-in the online apps share on this origin. */
 const app = initializeApp({
@@ -153,35 +155,27 @@ const functions = getFunctions(app, 'europe-west1');
 
 const $ = id => document.getElementById(id);
 const msg = (t, kind) => { $('msg').textContent = t; $('msg').className = 'msg ' + (kind || ''); };
-const params = new URLSearchParams(location.search);
-const mode = params.get('mode');
-const oobCode = params.get('oobCode');
-let email = '';
+const RESET_EMAIL_KEY = 'bloom_os_reset_email';
+const link = location.href;
 
-function throwawayPassword() {
-  const b = new Uint8Array(24); crypto.getRandomValues(b);
-  return btoa(String.fromCharCode(...b)).replace(/[+/=]/g, 'x');
-}
 function linkProblem(text) {
   $('sub').textContent = text;
   $('resetForm').classList.add('hidden');
   $('toPortal').classList.remove('hidden');
 }
 
-(async () => {
-  if (mode !== 'resetPassword' || !oobCode) {
-    linkProblem('This link is not a passcode reset link. Use “Forgot passcode?” to request a new one.');
-    return;
-  }
-  try {
-    email = await verifyPasswordResetCode(auth, oobCode);
-    $('sub').textContent = 'Choose a new passcode for ' + email;
-    $('resetForm').classList.remove('hidden');
-    $('pc1').focus();
-  } catch (e) {
-    linkProblem('This reset link has expired or was already used. Use “Forgot passcode?” to request a new one.');
-  }
-})();
+if (!isSignInWithEmailLink(auth, link)) {
+  linkProblem('This is not a valid passcode reset link. Use “Forgot passcode?” to request a new one.');
+} else {
+  let remembered = '';
+  try { remembered = localStorage.getItem(RESET_EMAIL_KEY) || ''; } catch (_) {}
+  $('emailField').classList.toggle('hidden', !!remembered);
+  $('resetEmail').value = remembered;
+  $('sub').textContent = remembered ? 'Choose a new passcode for ' + remembered
+                                    : 'Confirm your email, then choose a new passcode';
+  $('resetForm').classList.remove('hidden');
+  (remembered ? $('pc1') : $('resetEmail')).focus();
+}
 
 for (const id of ['pc1', 'pc2']) {
   $(id).addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10); });
@@ -189,18 +183,20 @@ for (const id of ['pc1', 'pc2']) {
 
 $('resetForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const email = ($('resetEmail').value || '').trim().toLowerCase();
   const p1 = $('pc1').value.trim(), p2 = $('pc2').value.trim();
   msg('');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { msg('Enter the email this link was sent to.', 'err'); return; }
   if (!/^\d{4,10}$/.test(p1)) { msg('The passcode must be 4–10 digits.', 'err'); return; }
   if (p1 !== p2) { msg('The two passcodes do not match.', 'err'); return; }
   const btn = $('saveBtn');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
-    const tmp = throwawayPassword();
-    await confirmPasswordReset(auth, oobCode, tmp);
-    await signInWithEmailAndPassword(auth, email, tmp);
+    await signInWithEmailLink(auth, email, link);
     const res = await httpsCallable(functions, 'setOwnPasscode')({ passcode: p1 });
     try { await signOut(auth); } catch (_) {}
+    try { localStorage.removeItem(RESET_EMAIL_KEY); } catch (_) {}
+    history.replaceState(null, '', location.pathname); // drop the used code from the URL
     const username = (res && res.data && res.data.username) || '';
     $('resetForm').classList.add('hidden');
     $('sub').textContent = 'Your new passcode is saved.';
@@ -211,15 +207,17 @@ $('resetForm').addEventListener('submit', async (e) => {
     const code = (err && err.code) || '';
     const text = code === 'functions/not-found' ? 'No Bloom account is linked to this email. Contact your admin.'
       : code === 'functions/permission-denied' ? ((err && err.message) || 'This account cannot reset its passcode. Contact your admin.')
+      : code === 'auth/invalid-email' ? 'That email does not match the one this link was sent to.'
       : (code === 'auth/expired-action-code' || code === 'auth/invalid-action-code') ? 'This reset link has expired or was already used. Request a new one.'
       : 'Could not save the passcode. Request a new reset link and try again.';
     msg(text, 'err');
-    $('toPortal').classList.remove('hidden');
+    if (code === 'auth/invalid-email') { $('emailField').classList.remove('hidden'); }
+    else { $('toPortal').classList.remove('hidden'); }
     btn.disabled = false; btn.textContent = 'Save new passcode';
   }
 });
 
-console.log('[Bloom Online Manager] reset-passcode build: 2026-12-09 — v1');
+console.log('[Bloom Online Manager] reset-passcode build: 2026-12-09 — v2 (email link)');
 </script>
 </body>
 </html>

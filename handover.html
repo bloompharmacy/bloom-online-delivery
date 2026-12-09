@@ -338,7 +338,7 @@ console.log('[Bloom Handover] Build: 2026-05-16 — v2026-05-16d (deactivation h
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, runTransaction, setDoc, updateDoc, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getAuth, signInAnonymously, signOut, onAuthStateChanged,
-  signInWithCustomToken, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+  signInWithCustomToken, sendSignInLinkToEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
 
 // ── Firebase init ─────────────────────────────────────────────────────────────
@@ -677,14 +677,15 @@ async function resolveUserFromClaims(firebaseUser, claims, logTag) {
 
 /* ===================== Step 6a — forgotten passcode =========================
    Sends Firebase's reset email to the account's address. The link opens
-   reset-passcode.html (custom action URL set in the Firebase Console), where
-   the user chooses a new passcode. Never reveals whether an email exists. ===*/
+   reset-passcode.html (Firebase email sign-in link — no template change
+   needed), where the user chooses a new passcode. Never reveals whether an email exists. ===*/
 async function handleForgotPasscode() {
   const email = (document.getElementById('forgot-email').value || '').trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast('Enter the email on your Bloom account.', 'error'); return; }
   showLoader('Sending reset link...');
   try {
-    await sendPasswordResetEmail(auth, email, { url: new URL('portal.html', location.href).href });
+    try { localStorage.setItem('bloom_os_reset_email', email); } catch (_) {}
+    await sendSignInLinkToEmail(auth, email, { url: new URL('reset-passcode.html', location.href).href, handleCodeInApp: true });
   } catch (err) { /* same message either way (no account enumeration) */ }
   hideLoader();
   showToast('If that email has a Bloom account, a reset link is on its way.', 'info');

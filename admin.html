@@ -1070,7 +1070,7 @@ console.log('[Bloom Admin] Build: 2026-12-09 — v1.11 (Portal link, CC link rem
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged, signOut,
-  signInWithCustomToken, sendPasswordResetEmail }
+  signInWithCustomToken, sendSignInLinkToEmail }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js";
 import {
@@ -1499,14 +1499,15 @@ async function handleLogin() {
 
 /* ===================== Step 6a — forgotten passcode =========================
    Sends Firebase's reset email to the account's address. The link opens
-   reset-passcode.html (custom action URL set in the Firebase Console), where
-   the user chooses a new passcode. Never reveals whether an email exists. ===*/
+   reset-passcode.html (Firebase email sign-in link — no template change
+   needed), where the user chooses a new passcode. Never reveals whether an email exists. ===*/
 async function handleForgotPasscode() {
   const email = ($('#forgot-email').value || '').trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast('Enter the email on your Bloom account.', 'error', 4000); return; }
   showLoader('Sending reset link...');
   try {
-    await sendPasswordResetEmail(auth, email, { url: new URL('portal.html', location.href).href });
+    try { localStorage.setItem('bloom_os_reset_email', email); } catch (_) {}
+    await sendSignInLinkToEmail(auth, email, { url: new URL('reset-passcode.html', location.href).href, handleCodeInApp: true });
   } catch (err) { /* same message either way (no account enumeration) */ }
   hideLoader();
   showToast('If that email has a Bloom account, a reset link is on its way.', 'info', 5000);
@@ -4071,7 +4072,7 @@ async function toggleUserStatus(passcode) {
 
 async function sendUserResetLink(passcode) {
   // Phase 2 (Hybrid Auth): admin-triggered password-reset email. Fires the
-  // client SDK's sendPasswordResetEmail() against the account's own email.
+  // client SDK's sendSignInLinkToEmail() (opens reset-passcode.html).
   // Shown only for accounts that already have an email + Auth uid.
   const u = _usersList.find(x => x.passcode === passcode); if (!u) return;
   const email = (u.email || '').trim();
@@ -4079,9 +4080,9 @@ async function sendUserResetLink(passcode) {
   if (!confirm(`Send a passcode reset link to ${email}?`)) return;
   showLoader('Sending reset link...');
   try {
-    // The link opens reset-passcode.html (custom action URL in the Firebase
-    // Console), where the user picks a new passcode.
-    await sendPasswordResetEmail(auth, email, { url: new URL('portal.html', location.href).href });
+    // Firebase email sign-in link → reset-passcode.html, where the user picks
+    // a new passcode.
+    await sendSignInLinkToEmail(auth, email, { url: new URL('reset-passcode.html', location.href).href, handleCodeInApp: true });
     await logAudit('user_reset_link', 'users', passcode, { email });
     hideLoader();
     showToast(`Passcode reset link sent to ${email}.`, 'success', 5000);

@@ -9,7 +9,7 @@ const {execFileSync} = require("child_process");
 const path = require("path");
 const admin = require("firebase-admin");
 const {initializeApp} = require("firebase/app");
-const {getAuth, connectAuthEmulator, signInAnonymously, signOut, signInWithCustomToken, signInWithEmailAndPassword} = require("firebase/auth");
+const {getAuth, connectAuthEmulator, signInAnonymously, signOut, signInWithCustomToken, signInWithEmailAndPassword, sendSignInLinkToEmail, signInWithEmailLink} = require("firebase/auth");
 const {getFunctions, connectFunctionsEmulator, httpsCallable} = require("firebase/functions");
 
 const PROJECT = process.env.GCLOUD_PROJECT || "demo-bloom-online";
@@ -206,19 +206,31 @@ async function seed() {
   await expectErr(c.call("setOwnPasscode", {passcode: "1111"}), "permission-denied", "setOwnPasscode: anonymous caller refused");
   ul = await userLogin("nour.a", "135790");
   await expectErr(ul.call("setOwnPasscode", {passcode: "111222"}), "permission-denied", "setOwnPasscode: a passcode (custom token) session cannot use it");
-  await admin.auth().updateUser(created.uid, {password: "TmpReset-123456"}); // what confirmPasswordReset does
-  c = client();
-  await signInWithEmailAndPassword(c.auth, "nour@bloom.eg", "TmpReset-123456");
+  // The reset email is Firebase's email SIGN-IN link (no template change needed).
+  const linkFor = async (email) => {
+    const x = client();
+    await sendSignInLinkToEmail(x.auth, email, {url: "https://bloompharmacy.github.io/bloom-online-delivery/reset-passcode.html", handleCodeInApp: true});
+    const oob = await (await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT}/oobCodes`)).json();
+    const code = oob.oobCodes.filter((o) => o.email === email && o.requestType === "EMAIL_SIGNIN").pop();
+    await signInWithEmailLink(x.auth, email, code.oobLink);
+    return x;
+  };
+  c = await linkFor("nour@bloom.eg");
+  const prov6 = (await c.auth.currentUser.getIdTokenResult()).signInProvider;
+  ok(c.auth.currentUser.uid === created.uid, "reset link signs in as the user's own Auth account (provider " + prov6 + ")");
   await expectErr(c.call("setOwnPasscode", {passcode: "12"}), "invalid-argument", "setOwnPasscode: 4–10 digits");
   const so = await c.call("setOwnPasscode", {passcode: "975310"});
-  ok(so.ok && so.username === "Nour.A", "setOwnPasscode: fresh email sign-in sets the new passcode");
+  ok(so.ok && so.username === "Nour.A", "setOwnPasscode: fresh email-link sign-in sets the new passcode");
   c = client(); await signInAnonymously(c.auth);
   await expectErr(c.call("login", {kind: "user", identifier: "nour.a", secret: "135790"}), "permission-denied", "reset: old passcode refused");
   ul = await userLogin("nour.a", "975310");
   ok(!!ul.res.token, "reset: new passcode works");
-  let tmpWorks = true;
-  try { await signInWithEmailAndPassword(client().auth, "nour@bloom.eg", "TmpReset-123456"); } catch (e) { tmpWorks = false; }
-  ok(!tmpWorks, "reset: the throwaway password is replaced");
+  c = await linkFor("stranger@nowhere.eg");
+  const strangerUid = c.auth.currentUser.uid;
+  await expectErr(c.call("setOwnPasscode", {passcode: "123456"}), "not-found", "reset: email with no Bloom account refused");
+  let orphanGone = false;
+  try { await admin.auth().getUser(strangerUid); } catch (e) { orphanGone = e.code === "auth/user-not-found"; }
+  ok(orphanGone, "reset: the bare Auth user an unknown email created is deleted");
 
   // ---- migrate-user-secrets.js ----
   await db.doc("users/6666").set({username: "legacy6", role: "staff", store_id: "Online", status: "active"});

@@ -12,6 +12,7 @@ export const onAuthStateChanged = (a, cb) => { setTimeout(() => cb(anonUser)); r
 export const signInWithEmailAndPassword = async () => ({ user: anonUser });
 export const signInWithCustomToken = async () => ({ user: anonUser });
 export const sendPasswordResetEmail = async () => {};
+export const sendSignInLinkToEmail = async () => {};
 export const signOut = async () => {};
 export const getFirestore = () => ({});
 export const initializeFirestore = () => ({});
