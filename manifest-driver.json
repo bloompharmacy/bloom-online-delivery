@@ -1,0 +1,19 @@
+{
+  "id": "./delivery.html",
+  "name": "Bloom Online Delivery",
+  "short_name": "Online Delivery",
+  "description": "Bloom Pharmacy online store: driver app for assigned orders, delivery confirmation and history.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./delivery.html",
+  "scope": "./delivery.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#b22025",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

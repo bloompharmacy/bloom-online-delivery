@@ -8,7 +8,7 @@ Firebase project **`bloom-online-delivery`** (separate from the branches system)
 |---|---|---|
 | `portal.html` — **Bloom Online Manager** | staff, managers | One sign-in (username + passcode). Managers see all 3 apps; staff see Handover + Delivery. Installable (PWA, `manifest.json`). |
 | `handover.html` — Online Handover | staff, managers | Scan Shopify barcodes, assign a route (`MAIN_ROUTES`) and driver, history with delivery details + WhatsApp. |
-| `delivery.html` — Online Delivery | drivers | Passcode login, Shopify-hydrated assigned orders, confirm / return, cash settlement, transfers. |
+| `delivery.html` — Online Delivery | drivers | Passcode login, Shopify-hydrated assigned orders, confirm / return, cash settlement, transfers. Installable on its own (PWA, `manifest-driver.json` + `sw-driver.js`, both scoped to `delivery.html`). |
 | `admin.html` — Online Delivery Manager | managers | Dashboard, Orders (+ return approval), Analytics, Reports, Users, Drivers, Zones, Payout Matrix. Tabs are linkable (`#/orders`, …). |
 | `reset-passcode.html` | anyone with a reset email | "Forgot passcode?" lands here (Firebase email sign-in link) to set a new passcode. |
 
@@ -50,6 +50,7 @@ Settlement lives on each order's `delivery_confirm/{order_id}_{date}` doc. Deliv
 ```
 node tools/check-syntax.mjs
 node tools/tests/storage-isolation.test.js
+node tools/tests/pwa-driver.test.js        # driver app installability (manifest, icons, service worker)
 npm i --prefix /tmp/websdk firebase@10.12.0          # once
 printf 'GEMINI_API_KEY=emulator-test-key\nSHOPIFY_WEBHOOK_SECRET=emulator-shopify-secret\n' > functions/.secret.local   # once (gitignored)
 cd functions && npm ci && npm run build && cd ..

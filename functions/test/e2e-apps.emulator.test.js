@@ -49,7 +49,9 @@ const STUB_SWAL = "window.Swal={fire:async()=>({isConfirmed:true}),mixin(){retur
 const STUB_CHART = "window.Chart=function(){return{destroy(){},update(){},data:{datasets:[]},options:{}}};window.Chart.register=function(){};";
 
 async function newPage(browser, seed) {
-  const ctx = await browser.newContext();
+  // The driver service worker is covered by tools/tests/pwa-driver.test.js; here it is
+  // blocked so every request keeps going through the route() stubs below.
+  const ctx = await browser.newContext({serviceWorkers: "block"});
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
