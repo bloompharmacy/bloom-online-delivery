@@ -909,7 +909,7 @@
           </div>
           <div class="filter-bar" style="grid-template-columns:1fr 1fr 1fr;">
             <div class="filter-field"><label>Branch</label><select class="filter-input" id="uf-branch"><option value="">All</option></select></div>
-            <div class="filter-field"><label>Role</label><select class="filter-input" id="uf-role"><option value="">All</option><option value="staff">Staff</option><option value="data_entry">داتا إنتري / خدمة عملاء</option><option value="store_admin">Branch Manager</option><option value="super_admin">Super Admin</option></select></div>
+            <div class="filter-field"><label>Role</label><select class="filter-input" id="uf-role"><option value="">All</option><option value="staff">Staff</option><option value="data_entry">Data Entry</option><option value="store_admin">Branch Manager</option><option value="super_admin">Super Admin</option></select></div>
             <div class="filter-field"><label>Search (username)</label><input type="text" class="filter-input" id="uf-search" placeholder="e.g. m.saad" autocomplete="off"></div>
           </div>
           <div class="table-wrap"><div class="table-scroll">
@@ -1119,7 +1119,7 @@
       <div class="form-group"><label class="form-label">Display Name</label><input type="text" class="form-control" id="user-display" autocomplete="off"></div>
       <div class="form-group"><label class="form-label">Email *</label><input type="email" class="form-control" id="user-email" autocomplete="off"><div style="font-size:11px;color:var(--muted);margin-top:4px;">Where the passcode reset link is sent.</div></div>
       <div class="form-group"><label class="form-label">Role *</label>
-        <select class="form-control" id="user-role-sel"><option value="staff">Staff (Handover only)</option><option value="data_entry">داتا إنتري / خدمة عملاء (Handover + Orders, Transfers, Payout)</option><option value="store_admin">Branch Manager</option><option value="super_admin">Super Admin (all branches)</option></select>
+        <select class="form-control" id="user-role-sel"><option value="staff">Staff (Handover only)</option><option value="data_entry">Data Entry (Handover + Orders, Transfers, Payout)</option><option value="store_admin">Branch Manager</option><option value="super_admin">Super Admin (all branches)</option></select>
       </div>
       <div class="form-group"><label class="form-label">Branch *</label><select class="form-control" id="user-branch-sel"></select></div>
       <div class="form-group"><label class="form-label">Status</label><select class="form-control" id="user-status-sel"><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
@@ -1566,12 +1566,12 @@ async function logAudit(action, target_collection, target_id, details) {
 }
 
 /* ===================== Session ===================== */
-/* data_entry (داتا إنتري / خدمة عملاء): desk staff + a limited dashboard.
-   Sees ONLY these tabs, read-only except recording payout trips (Payout Matrix
-   tab: new rows). firestore.rules enforce the same limits server-side. */
+/* data_entry (Data Entry): desk staff + a limited dashboard.
+   Sees ONLY these tabs, read-only except recording / editing payout trips
+   (Payout Matrix tab; matrix prices stay manager-only). firestore.rules enforce the same limits server-side. */
 const ADMIN_ROLES = ['super_admin', 'store_admin', 'data_entry'];
 const DATA_ENTRY_TABS = ['orders', 'transfers', 'settlements', 'payout'];
-const DATA_ENTRY_LABEL = 'داتا إنتري / خدمة عملاء';
+const DATA_ENTRY_LABEL = 'Data Entry';
 function isDataEntry() { return !!session && session.role === 'data_entry'; }
 
 function loadSession() {
@@ -4764,7 +4764,7 @@ function openUserModal(passcode) {
   //     store_admin may NOT change role at all (staff stays staff).
   const roleSel = $('#user-role-sel');
   const STAFF_OPT = '<option value="staff">Staff (Handover only)</option>';
-  const DE_OPT    = '<option value="data_entry">داتا إنتري / خدمة عملاء (Handover + Orders, Transfers, Payout)</option>';
+  const DE_OPT    = '<option value="data_entry">Data Entry (Handover + Orders, Transfers, Payout)</option>';
   const MGR_OPT   = '<option value="store_admin">Branch Manager</option>';
   const SA_OPT    = '<option value="super_admin">Super Admin (all branches)</option>';
 
@@ -6005,6 +6005,8 @@ function renderPayoutTable() {
   // Unsaved rows are always editable. This lets standard staff log rows
   // incrementally without committing siblings prematurely.
   const isSA = session && session.role === 'super_admin';
+  // Saved trips can be edited / re-saved by super_admin and Data Entry (their daily job).
+  const canResave = isSA || isDataEntry();
 
   // From/To dropdowns: <option value> = areaId (matches matrix keys), inner
   // text = the human-readable name from /deliveryAreas. Stored row.from_zone /
@@ -6015,7 +6017,7 @@ function renderPayoutTable() {
     ).join('');
 
   $('#payout-body').innerHTML = _payoutRows.map((r, idx) => {
-    const rowLocked = r.saved && !isSA;
+    const rowLocked = r.saved && !canResave;
 
     // From / To zone cells
     const fromCell = rowLocked
@@ -6034,13 +6036,13 @@ function renderPayoutTable() {
 
     // Action cell: Save / Saved / Update (super_admin re-save)
     let actionCell;
-    if (r.saved && !isSA) {
+    if (r.saved && !canResave) {
       actionCell = '<td style="text-align:center;">' +
         '<span style="color:var(--success);font-weight:600;font-size:12px;">✓ Saved</span></td>';
-    } else if (r.saved && isSA) {
+    } else if (r.saved && canResave) {
       actionCell = '<td style="text-align:center;">' +
         '<button class="btn btn-sm btn-outline payout-row-save" data-idx="' + idx +
-        '" style="font-size:11px;padding:5px 10px;" title="Re-save (super_admin override)">↻ Update</button></td>';
+        '" style="font-size:11px;padding:5px 10px;" title="Re-save this trip">↻ Update</button></td>';
     } else {
       actionCell = '<td style="text-align:center;">' +
         '<button class="btn btn-sm btn-primary payout-row-save" data-idx="' + idx +

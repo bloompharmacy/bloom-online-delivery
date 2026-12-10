@@ -16,10 +16,10 @@ Firebase project **`bloom-online-delivery`** (separate from the branches system)
 | Role | Handover | Admin dashboard |
 |---|---|---|
 | `staff` | full desk access | — |
-| `data_entry` (داتا إنتري / خدمة عملاء) | same as staff | Orders + Transfers (view), Settlements report (view), Payout Matrix (record new trips; re-saving stays with managers) |
+| `data_entry` (Data Entry) | same as staff | Orders + Transfers (view), Settlements report (view), Payout Matrix (record and re-save trips; matrix prices stay with managers) |
 | `store_admin` / `super_admin` | full | full |
 
-`firestore.rules` enforce the same limits (`isStaff()` includes `data_entry`; `agent_payout` create-only for it).
+`firestore.rules` enforce the same limits (`isStaff()` includes `data_entry`; `agent_payout` create/update with the exact trip shape, no delete).
 
 ## Sign-in
 - **Staff / managers:** username + passcode everywhere. Passcodes are hashed server-side (`user_secrets`);

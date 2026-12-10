@@ -239,7 +239,7 @@ async function client(uid, claims) {
   await allowed(getDoc(doc(mgr.db, "config/shippingMatrix")), "manager reads the payout matrix");
   await denied(setDoc(doc(drv.db, "config/shippingMatrix"), {matrix: {}}), "driver writes config");
 
-  // ── PR 29: data_entry (داتا إنتري / خدمة عملاء) = staff + limited dashboard ──
+  // ── PR 29/30: data_entry (Data Entry) = staff + limited dashboard ──
   const de = await client("u-de", {role: "data_entry", store_id: "Online", user_id: "u_de"});
   await adb.doc("users/u_de").set({username: "cs1", role: "data_entry", store_id: "Online", uid: "u-de", email: "cs1@bloom.test"});
   const KD = "260100031_2026-12-09", KD2 = "260100032_2026-12-09";
@@ -273,7 +273,11 @@ async function client(uid, claims) {
     order_total: 50, from_zone: "Maadi", to_zone: "Haram", base_fee: 40, extra_fees: 10, shipping_fee: 50,
     saved_by: "cs1", saved_at: serverTimestamp(), store_id: "Online"}, over || {});
   await allowed(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip()), "data_entry records a payout trip (from/to + extra fees)");
-  await denied(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({shipping_fee: 999})), "data_entry overwrites a recorded trip");
+  await allowed(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({from_zone: "Haram", to_zone: "Maadi", extra_fees: 20, shipping_fee: 60})), "data_entry re-saves (edits) a recorded trip");
+  await allowed(setDoc(doc(mgr.db, `agent_payout/DRV1_${KD2}`), trip({saved_by: "os.mgr", saved_at: NOW})), "manager re-saves a data_entry trip");
+  await denied(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({is_paid: true})), "data_entry re-save with extra fields");
+  await denied(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({shipping_fee: -1})), "data_entry re-save with a negative fee");
+  await denied(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({store_id: "WN01"})), "data_entry re-save moving the trip to another store");
   await denied(deleteDoc(doc(de.db, `agent_payout/DRV1_${KD2}`)), "data_entry deletes a payout trip");
   await denied(setDoc(doc(de.db, "agent_payout/DRV1_other"), trip({doc_key: "x_2026-12-09"})), "data_entry trip with a mismatched doc id");
   await denied(setDoc(doc(de.db, `agent_payout/DRV2_${K2}`), trip({agent_id: "DRV2", doc_key: K2, is_paid: true})), "data_entry trip with extra fields");
