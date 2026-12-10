@@ -30,7 +30,7 @@ const GEMINI_MODEL = defineString("GEMINI_MODEL", {default: "gemini-3.1-flash-li
 const GEMINI_BASE = process.env.GEMINI_BASE_URL ||
   "https://generativelanguage.googleapis.com/v1beta";
 
-const ROLES = new Set(["agent", "staff", "store_admin", "super_admin"]);
+const ROLES = new Set(["agent", "staff", "data_entry", "store_admin", "super_admin"]);
 const MAX_LEN = 500;
 const DAILY_LIMIT = 150;
 

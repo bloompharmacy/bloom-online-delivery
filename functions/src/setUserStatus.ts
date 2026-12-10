@@ -84,7 +84,7 @@ export const setUserStatus = onCall(
 
     // ---- Branch / role scope (mirrors the admin.html user-CRUD rules) ----
     if (caller.role === "store_admin") {
-      if (role !== "staff") {
+      if (role !== "staff" && role !== "data_entry") {
         throw new HttpsError(
           "permission-denied", "You can only manage staff accounts.");
       }

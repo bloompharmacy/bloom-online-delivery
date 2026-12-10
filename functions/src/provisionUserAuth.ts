@@ -42,7 +42,7 @@ import {FieldValue} from "firebase-admin/firestore";
 import {randomBytes} from "crypto";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const USER_ROLES = ["staff", "store_admin", "super_admin"];
+const USER_ROLES = ["staff", "data_entry", "store_admin", "super_admin"];
 
 /** Caller must be a logged-in manager; returns their {role, storeId} claims. */
 function requireManager(req: any): {role: string; storeId: string} {
@@ -99,7 +99,7 @@ export const provisionUserAuth = onCall(
     // ---- Branch / role scope (mirrors the admin.html user-CRUD rules) ----
     // store_admin: STAFF in their OWN branch only. super_admin: anyone.
     if (caller.role === "store_admin") {
-      if (role !== "staff") {
+      if (role !== "staff" && role !== "data_entry") {
         throw new HttpsError(
           "permission-denied", "You can only provision staff accounts.");
       }

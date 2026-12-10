@@ -909,7 +909,7 @@
           </div>
           <div class="filter-bar" style="grid-template-columns:1fr 1fr 1fr;">
             <div class="filter-field"><label>Branch</label><select class="filter-input" id="uf-branch"><option value="">All</option></select></div>
-            <div class="filter-field"><label>Role</label><select class="filter-input" id="uf-role"><option value="">All</option><option value="staff">Staff</option><option value="store_admin">Branch Manager</option><option value="super_admin">Super Admin</option></select></div>
+            <div class="filter-field"><label>Role</label><select class="filter-input" id="uf-role"><option value="">All</option><option value="staff">Staff</option><option value="data_entry">داتا إنتري / خدمة عملاء</option><option value="store_admin">Branch Manager</option><option value="super_admin">Super Admin</option></select></div>
             <div class="filter-field"><label>Search (username)</label><input type="text" class="filter-input" id="uf-search" placeholder="e.g. m.saad" autocomplete="off"></div>
           </div>
           <div class="table-wrap"><div class="table-scroll">
@@ -1119,7 +1119,7 @@
       <div class="form-group"><label class="form-label">Display Name</label><input type="text" class="form-control" id="user-display" autocomplete="off"></div>
       <div class="form-group"><label class="form-label">Email *</label><input type="email" class="form-control" id="user-email" autocomplete="off"><div style="font-size:11px;color:var(--muted);margin-top:4px;">Where the passcode reset link is sent.</div></div>
       <div class="form-group"><label class="form-label">Role *</label>
-        <select class="form-control" id="user-role-sel"><option value="staff">Staff (Handover only)</option><option value="store_admin">Branch Manager</option><option value="super_admin">Super Admin (all branches)</option></select>
+        <select class="form-control" id="user-role-sel"><option value="staff">Staff (Handover only)</option><option value="data_entry">داتا إنتري / خدمة عملاء (Handover + Orders, Transfers, Payout)</option><option value="store_admin">Branch Manager</option><option value="super_admin">Super Admin (all branches)</option></select>
       </div>
       <div class="form-group"><label class="form-label">Branch *</label><select class="form-control" id="user-branch-sel"></select></div>
       <div class="form-group"><label class="form-label">Status</label><select class="form-control" id="user-status-sel"><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
@@ -1468,8 +1468,8 @@ async function tryClaimAutoLogin() {
     if (!cu || cu.isAnonymous) { console.debug('[SSO AutoLogin] no non-anonymous session — normal login'); return false; }
     const res = await cu.getIdTokenResult();
     const c = res.claims || {};
-    if (c.role !== 'super_admin' && c.role !== 'store_admin') {
-      console.warn('[SSO AutoLogin] token role not a manager:', c.role || '(none)');
+    if (!ADMIN_ROLES.includes(c.role)) {
+      console.warn('[SSO AutoLogin] token role not allowed in the dashboard:', c.role || '(none)');
       return false;
     }
     showLoader('Restoring session...');
@@ -1495,7 +1495,7 @@ async function tryClaimAutoLogin() {
       hideLoader(); return false;
     }
     const effectiveRole = u.role || c.role;
-    if (effectiveRole !== 'super_admin' && effectiveRole !== 'store_admin') {
+    if (!ADMIN_ROLES.includes(effectiveRole)) {
       console.warn('[SSO AutoLogin] resolved role not permitted for admin:', effectiveRole);
       hideLoader(); return false;
     }
@@ -1566,6 +1566,14 @@ async function logAudit(action, target_collection, target_id, details) {
 }
 
 /* ===================== Session ===================== */
+/* data_entry (داتا إنتري / خدمة عملاء): desk staff + a limited dashboard.
+   Sees ONLY these tabs, read-only except recording payout trips (Payout Matrix
+   tab: new rows). firestore.rules enforce the same limits server-side. */
+const ADMIN_ROLES = ['super_admin', 'store_admin', 'data_entry'];
+const DATA_ENTRY_TABS = ['orders', 'transfers', 'settlements', 'payout'];
+const DATA_ENTRY_LABEL = 'داتا إنتري / خدمة عملاء';
+function isDataEntry() { return !!session && session.role === 'data_entry'; }
+
 function loadSession() {
   try {
     // One-time migration from the legacy 'bloom_ms' key: adopt it ONLY if it is
@@ -1624,8 +1632,8 @@ async function handleLogin() {
       pcEl.value = '';
       return;
     }
-    // Manager dashboard is restricted to store_admin / super_admin.
-    if (data.role !== 'store_admin' && data.role !== 'super_admin') {
+    // Dashboard: store_admin / super_admin, plus data_entry (limited tabs).
+    if (!ADMIN_ROLES.includes(data.role)) {
       hideLoader();
       errEl.textContent = 'Insufficient permissions. Manager access required.';
       errEl.classList.add('show');
@@ -1767,12 +1775,20 @@ async function bootApp() {
     $('#user-avatar').textContent = (session.display_name || session.username || '?').charAt(0).toUpperCase();
     $('#user-name').textContent   = session.display_name || session.username;
     $('#user-role').textContent   = session.role === 'super_admin' ? 'Super Admin' :
-                                    (session.role === 'store_admin' ? `Manager · ${session.store_name}` : 'Staff');
+                                    (session.role === 'store_admin' ? `Manager · ${session.store_name}` :
+                                    (session.role === 'data_entry' ? DATA_ENTRY_LABEL : 'Staff'));
 
     // Show/hide super-admin-only chrome
     const isSA = session.role === 'super_admin';
     document.body.classList.toggle('is-sa', isSA);
     $$('.sa-only').forEach(el => { el.style.display = isSA ? '' : 'none'; });
+    // data_entry: only Orders, Transfers, Settlements (read-only) and Payout Matrix.
+    const isDE = session.role === 'data_entry';
+    document.body.classList.toggle('is-de', isDE);
+    $$('.nav-item[data-tab]').forEach(el => {
+      if (isDE && !DATA_ENTRY_TABS.includes(el.dataset.tab)) el.style.display = 'none';
+      else if (!isDE && !el.classList.contains('sa-only')) el.style.display = '';
+    });
 
     // Load reference data in parallel
     await Promise.all([loadStores(), loadAgents(), loadZones(), loadUsersIfMgr()]);
@@ -1947,6 +1963,7 @@ async function loadZones(forceRefresh = false) {
 async function loadUsersIfMgr(forceRefresh = false) {
   // Only super_admin and store_admin can see /users tab; load on boot for the chip + admin tab
   _usersList = [];
+  if (isDataEntry()) return;   // no Users tab; firestore.rules deny listing /users
   if (!forceRefresh) {
     const cached = _getCachedRef('users');
     if (cached) { _usersList = cached.usersList; return; }
@@ -2059,6 +2076,7 @@ function populateZoneSelects() {
 /* ===================== Tab Navigation ===================== */
 let _currentTab = null;
 async function activateTab(name) {
+  if (isDataEntry() && !DATA_ENTRY_TABS.includes(name)) name = 'orders';   // never widen access
   _currentTab = name;
   // Detach dashboard listener if leaving
   if (name !== 'dashboard' && _dashUnsub) { _dashUnsub(); _dashUnsub = null; }
@@ -2113,8 +2131,9 @@ function tabAvailable(name) {
 async function routeFromHash() {
   // Before login (or after logout) there is no workspace to route.
   if (!document.getElementById('view-app').classList.contains('active')) return;
-  let name = tabFromHash() || 'dashboard';
-  if (!tabAvailable(name)) name = 'dashboard';
+  const home = isDataEntry() ? 'orders' : 'dashboard';
+  let name = tabFromHash() || home;
+  if (!tabAvailable(name)) name = home;
   if (name === _currentTab) return;
   await activateTab(name);
 }
@@ -3656,7 +3675,7 @@ function renderTransferRow(t, readonly) {
   const approverName = _storesMap[approver]?.name || approver || '—';
   const itemsCell = itemsTxt.length>40 ? escapeHtml(itemsTxt.slice(0,40))+'…' : escapeHtml(itemsTxt);
 
-  const actionBtn = (!readonly && t.status === 'Pending')
+  const actionBtn = (!readonly && t.status === 'Pending' && !isDataEntry())
     ? `<button class="btn btn-primary btn-sm" data-act="tf-decide" data-id="${escapeHtml(t.id)}">Decide</button>`
     : `<button class="btn btn-outline btn-sm" data-act="tf-view" data-id="${escapeHtml(t.id)}">View</button>`;
 
@@ -3694,6 +3713,7 @@ function renderTransferRow(t, readonly) {
 
 let _pendingTransferId = null;
 function openTransferModal(id, readonly=false) {
+  if (isDataEntry()) readonly = true;   // data_entry follows up on transfers, never decides
   const t = _transfersCache.find(x => x.id === id);
   if (!t) { showToast('Transfer not found', 'error'); return; }
   _pendingTransferId = id;
@@ -4642,7 +4662,7 @@ function renderUsersTab() {
   if (!isSA) {
     // Branch managers see only staff in their own branch. They never see
     // other branch managers or super_admins (role-hierarchy isolation).
-    list = list.filter(u => u.role === 'staff' && u.store_id === session.store_id);
+    list = list.filter(u => (u.role === 'staff' || u.role === 'data_entry') && u.store_id === session.store_id);
   }
   if (fBranch) list = list.filter(u => u.store_id === fBranch);
   if (fRole)   list = list.filter(u => u.role === fRole);
@@ -4682,12 +4702,12 @@ function renderUsersTab() {
       // All lower roles (store_admin, staff): editable by super_admin.
       canEdit = !isPeerSA && (u.role !== 'super_admin' || u.passcode === session.passcode);
     } else if (session.role === 'store_admin') {
-      canEdit = (u.role === 'staff' && u.store_id === session.store_id);
+      canEdit = ((u.role === 'staff' || u.role === 'data_entry') && u.store_id === session.store_id);
     }
 
     const isActive    = (u.status||'active') === 'active';
     const branchTxt   = u.store_id === '*' ? 'All Branches' : (_storesMap[u.store_id]?.name || u.store_id);
-    const roleTxt     = u.role === 'super_admin' ? 'Super Admin' : (u.role === 'store_admin' ? 'Branch Manager' : 'Staff');
+    const roleTxt     = u.role === 'super_admin' ? 'Super Admin' : (u.role === 'store_admin' ? 'Branch Manager' : (u.role === 'data_entry' ? DATA_ENTRY_LABEL : 'Staff'));
     // Passcode display: masked for peer super admins to prevent credential exposure.
     // Own row and all lower-role rows show the plain passcode as before.
     const passcodeTxt = isPeerSA
@@ -4744,6 +4764,7 @@ function openUserModal(passcode) {
   //     store_admin may NOT change role at all (staff stays staff).
   const roleSel = $('#user-role-sel');
   const STAFF_OPT = '<option value="staff">Staff (Handover only)</option>';
+  const DE_OPT    = '<option value="data_entry">داتا إنتري / خدمة عملاء (Handover + Orders, Transfers, Payout)</option>';
   const MGR_OPT   = '<option value="store_admin">Branch Manager</option>';
   const SA_OPT    = '<option value="super_admin">Super Admin (all branches)</option>';
 
@@ -4759,7 +4780,7 @@ function openUserModal(passcode) {
     } else if (u.role === 'store_admin') {
       if (isSA) {
         // SA can keep manager or demote to staff. Never promote to super_admin.
-        roleOptionsHtml = STAFF_OPT + MGR_OPT;
+        roleOptionsHtml = STAFF_OPT + DE_OPT + MGR_OPT;
       } else {
         // store_admin can't edit a peer store_admin — modal shouldn't have opened.
         // Safety: lock the role.
@@ -4767,12 +4788,11 @@ function openUserModal(passcode) {
         roleSelDisabled = true;
       }
     } else {
-      // Editing staff
+      // Editing staff / data_entry
       if (isSA) {
-        roleOptionsHtml = STAFF_OPT + MGR_OPT; // SA may promote staff → manager
+        roleOptionsHtml = STAFF_OPT + DE_OPT + MGR_OPT; // SA may promote staff → manager
       } else {
-        roleOptionsHtml = STAFF_OPT; // store_admin cannot promote staff
-        roleSelDisabled = true;
+        roleOptionsHtml = STAFF_OPT + DE_OPT; // store_admin: staff ↔ data entry, never manager
       }
     }
     roleSel.innerHTML = roleOptionsHtml;
@@ -4781,11 +4801,11 @@ function openUserModal(passcode) {
   } else {
     // CREATE path
     if (isSA) {
-      // Super admin may create staff or branch managers — NEVER another super admin.
-      roleOptionsHtml = STAFF_OPT + MGR_OPT;
+      // Super admin may create staff, data entry or branch managers — NEVER another super admin.
+      roleOptionsHtml = STAFF_OPT + DE_OPT + MGR_OPT;
     } else {
-      // Branch manager may create staff only.
-      roleOptionsHtml = STAFF_OPT;
+      // Branch manager may create staff or data entry only.
+      roleOptionsHtml = STAFF_OPT + DE_OPT;
     }
     roleSel.innerHTML = roleOptionsHtml;
     roleSel.value = 'staff';
@@ -4827,8 +4847,8 @@ async function saveUser() {
   }
   const target = editing ? _usersList.find(x => x.passcode === editId) : null;
   if (session.role === 'store_admin') {
-    if (role !== 'staff') return showErr(errEl, 'As a Branch Manager you can only create or edit Staff accounts.');
-    if (target && target.role && target.role !== 'staff') return showErr(errEl, 'You can only edit Staff accounts.');
+    if (role !== 'staff' && role !== 'data_entry') return showErr(errEl, 'As a Branch Manager you can only create or edit Staff / Data Entry accounts.');
+    if (target && target.role && !['staff', 'data_entry'].includes(target.role)) return showErr(errEl, 'You can only edit Staff / Data Entry accounts.');
   }
   if (target && target.role === 'super_admin') {
     return showErr(errEl, 'Super Admin accounts cannot be edited from this dashboard.');
@@ -6345,7 +6365,7 @@ async function init() {
       const snap = await getDoc(doc(db, 'users', s.passcode));
       if (snap.exists()) {
         const u = snap.data();
-        if ((u.role === 'store_admin' || u.role === 'super_admin') && u.status !== 'inactive') {
+        if (ADMIN_ROLES.includes(u.role) && u.status !== 'inactive') {
           session = {
             ...s,
             store_name: u.store_name || s.store_name,

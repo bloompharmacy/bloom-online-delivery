@@ -34,7 +34,7 @@ import * as admin from "firebase-admin";
 import {FieldValue} from "firebase-admin/firestore";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const USER_ROLES = ["staff", "store_admin", "super_admin"];
+const USER_ROLES = ["staff", "data_entry", "store_admin", "super_admin"];
 const MIN_PASSWORD_LEN = 6;
 
 export const selfEnrollEmail = onCall(

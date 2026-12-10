@@ -5,7 +5,9 @@ rules_version = '2';
 // Rollback: firestore.rules.rollback (the open rules that were live before).
 //
 // Identities (custom claims minted by the login / saveUser callables):
-//   staff / store_admin / super_admin → {role, store_id, user_id}
+//   staff / data_entry / store_admin / super_admin → {role, store_id, user_id}
+//   data_entry (داتا إنتري / خدمة عملاء) = staff everywhere + in the admin app:
+//   read Orders / Transfers / Settlements and record driver payout trips.
 //   driver                            → {role: 'agent', store_id, agent_id}
 // Cloud Functions use the Admin SDK and bypass these rules.
 // Any collection not listed here is denied.
@@ -16,7 +18,8 @@ service cloud.firestore {
     function signedIn()  { return request.auth != null; }
     function role()      { return signedIn() ? request.auth.token.get('role', '') : ''; }
     function isManager() { return role() in ['store_admin', 'super_admin']; }
-    function isStaff()   { return role() in ['staff', 'store_admin', 'super_admin']; }
+    function isStaff()   { return role() in ['staff', 'data_entry', 'store_admin', 'super_admin']; }
+    function isDataEntry() { return role() == 'data_entry'; }
     function isAgent()   { return role() == 'agent' && request.auth.token.get('agent_id', '') != ''; }
     function myAgentId() { return request.auth.token.agent_id; }
     function isApp()     { return isStaff() || isAgent(); }
@@ -140,7 +143,19 @@ service cloud.firestore {
 
     // ── Admin ledgers ────────────────────────────────────────────────────
     match /agent_payout/{id} {
-      allow read, write: if isManager();
+      allow read: if isManager() || isDataEntry();
+      allow create, update, delete: if isManager();
+      // Data entry records a trip once (Payout Matrix tab: from/to + extra
+      // fees). Re-saving, editing or deleting a recorded trip stays with managers.
+      allow create: if isDataEntry()
+                    && request.resource.data.keys().hasOnly(['agent_id', 'doc_key', 'order_id', 'date', 'zone_name',
+                         'order_total', 'from_zone', 'to_zone', 'base_fee', 'extra_fees', 'shipping_fee',
+                         'saved_by', 'saved_at', 'store_id'])
+                    && request.resource.data.store_id == 'Online'
+                    && id == request.resource.data.agent_id + '_' + request.resource.data.doc_key
+                    && request.resource.data.shipping_fee is number && request.resource.data.shipping_fee >= 0
+                    && request.resource.data.extra_fees is number
+                    && request.resource.data.saved_at == request.time;
     }
 
     match /dailyStats/{id} {
