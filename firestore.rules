@@ -6,8 +6,8 @@ rules_version = '2';
 //
 // Identities (custom claims minted by the login / saveUser callables):
 //   staff / data_entry / store_admin / super_admin → {role, store_id, user_id}
-//   data_entry (داتا إنتري / خدمة عملاء) = staff everywhere + in the admin app:
-//   read Orders / Transfers / Settlements and record driver payout trips.
+//   data_entry (Data Entry) = staff everywhere + in the admin app:
+//   read Orders / Transfers / Settlements and record / edit driver payout trips.
 //   driver                            → {role: 'agent', store_id, agent_id}
 // Cloud Functions use the Admin SDK and bypass these rules.
 // Any collection not listed here is denied.
@@ -145,9 +145,9 @@ service cloud.firestore {
     match /agent_payout/{id} {
       allow read: if isManager() || isDataEntry();
       allow create, update, delete: if isManager();
-      // Data entry records a trip once (Payout Matrix tab: from/to + extra
-      // fees). Re-saving, editing or deleting a recorded trip stays with managers.
-      allow create: if isDataEntry()
+      // Data entry records and re-saves trips (Payout Matrix tab: from/to +
+      // extra fees). Deleting a trip and editing matrix prices stay with managers.
+      allow create, update: if isDataEntry()
                     && request.resource.data.keys().hasOnly(['agent_id', 'doc_key', 'order_id', 'date', 'zone_name',
                          'order_total', 'from_zone', 'to_zone', 'base_fee', 'extra_fees', 'shipping_fee',
                          'saved_by', 'saved_at', 'store_id'])

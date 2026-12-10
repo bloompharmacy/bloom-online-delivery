@@ -1207,7 +1207,7 @@ async function loadRules() {
     if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
   }
 
-  // ---------------- PR 29: data_entry role (داتا إنتري / خدمة عملاء) ----------------
+  // ---------------- PR 29/30: data_entry role (Data Entry) ----------------
   {
     const today = new Date().toISOString().split("T")[0];
     const T = admin.firestore.Timestamp.now();
@@ -1233,7 +1233,7 @@ async function loadRules() {
     await M.page.evaluate(() => { location.hash = "#/users"; });
     await waitFor(() => visible(M.page, "#btn-add-user"));
     await M.page.click("#btn-add-user");
-    ok(await M.page.evaluate(() => [...document.querySelectorAll("#user-role-sel option")].some((o) => o.value === "data_entry" && o.textContent.includes("داتا إنتري / خدمة عملاء"))),
+    ok(await M.page.evaluate(() => [...document.querySelectorAll("#user-role-sel option")].some((o) => o.value === "data_entry" && /^Data Entry/.test(o.textContent) && !/[\u0600-\u06FF]/.test(o.textContent))),
       "data_entry: role offered when a manager adds a user");
     await M.page.fill("#user-username", "cs.agent");
     await M.page.fill("#user-passcode", "515151");
@@ -1257,7 +1257,7 @@ async function loadRules() {
     ok(JSON.stringify(await tabs()) === JSON.stringify(["orders", "transfers", "settlements", "payout"]), "data_entry: sees only Orders, Transfers, Settlements, Payout Matrix " + JSON.stringify(await tabs()));
     const active = () => D.page.evaluate(() => (document.querySelector(".tab-panel.active") || {}).id);
     ok(await waitFor(async () => (await active()) === "tab-orders"), "data_entry: lands on Orders (no Dashboard)");
-    ok(await D.page.evaluate(() => document.getElementById("user-role").textContent.includes("داتا إنتري")), "data_entry: role label shown in the user chip");
+    ok(await D.page.evaluate(() => document.getElementById("user-role").textContent.trim() === "Data Entry"), "data_entry: English role label 'Data Entry' in the user chip");
     for (const t of ["dashboard", "users", "agents", "audit", "analytics", "reports", "zones", "branches"]) {
       await D.page.evaluate((x) => { location.hash = "#/" + x; }, t);
       await D.page.waitForTimeout(300);
@@ -1295,7 +1295,15 @@ async function loadRules() {
     await D.page.selectOption(`.payout-from[data-idx="${i2}"]`, "PA2"); await D.page.selectOption(`.payout-to[data-idx="${i2}"]`, "PA1");
     await D.page.click("#btn-payout-save-all");
     ok(await waitFor(async () => (await db.doc(`agent_payout/DRV10_260185002_${today}`).get()).exists), "data_entry: Save All records the remaining trip");
-    ok(await D.page.evaluate((i) => !document.querySelector(`.payout-row-save[data-idx="${i}"]`) || document.querySelector(`.payout-row-save[data-idx="${i}"]`).disabled, i1), "data_entry: a saved trip is locked (managers re-save)");
+    // Saved trips stay editable for Data Entry: change zones + extra fee, ↻ Update
+    ok(await waitFor(() => D.page.evaluate((i) => { const b = document.querySelector(`.payout-row-save[data-idx="${i}"]`); return !!b && /Update/.test(b.textContent); }, i1)), "data_entry: a saved trip shows ↻ Update");
+    await D.page.selectOption(`.payout-from[data-idx="${i1}"]`, "PA2"); await D.page.selectOption(`.payout-to[data-idx="${i1}"]`, "PA2");
+    await D.page.fill(`.payout-extra[data-idx="${i1}"]`, "5");
+    await D.page.click(`.payout-row-save[data-idx="${i1}"]`);
+    ok(await waitFor(async () => ((await db.doc(`agent_payout/DRV10_260185001_${today}`).get()).data() || {}).shipping_fee === 45),
+      "data_entry: re-saves an edited trip (PA2 → PA2 selfFee 40 + 5 extra = 45)");
+    const pr2 = (await db.doc(`agent_payout/DRV10_260185001_${today}`).get()).data() || {};
+    ok(pr2.from_zone === "PA2" && pr2.to_zone === "PA2" && pr2.base_fee === 40 && pr2.extra_fees === 5, "data_entry: edited trip stores the new zones and fees");
     ok(D.errors.length === 0, "data_entry: no page errors in the dashboard " + D.errors.join(" | "));
     await D.ctx.close();
 
@@ -1317,7 +1325,7 @@ async function loadRules() {
     await Pt.page.click("#signInBtn");
     ok(await waitFor(() => visible(Pt.page, "#cards")), "data_entry: portal sign-in");
     ok(JSON.stringify(await cardTitles(Pt.page)) === JSON.stringify(["Online Delivery Manager", "Online Handover", "Online Delivery"]), "data_entry: portal shows the dashboard, handover and driver apps");
-    ok(await Pt.page.evaluate(() => document.getElementById("uRole").textContent.includes("داتا إنتري / خدمة عملاء")), "data_entry: portal shows the Arabic role label");
+    ok(await Pt.page.evaluate(() => document.getElementById("uRole").textContent.trim() === "Data Entry"), "data_entry: portal shows the role as 'Data Entry'");
     await Pt.ctx.close();
     if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
   }

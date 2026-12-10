@@ -230,10 +230,10 @@ const ROLE_APPS = {
   super_admin: ['deliveryAdmin','handover','delivery'],
   store_admin: ['deliveryAdmin','handover','delivery'],
   staff:       ['handover','delivery'],
-  // داتا إنتري / خدمة عملاء: staff apps + the limited admin dashboard
+  // Data Entry: staff apps + the limited admin dashboard
   data_entry:  ['deliveryAdmin','handover','delivery']
 };
-const ROLE_LABEL = { super_admin:'Super Admin', store_admin:'Store Manager', staff:'Staff', data_entry:'داتا إنتري / خدمة عملاء' };
+const ROLE_LABEL = { super_admin:'Super Admin', store_admin:'Store Manager', staff:'Staff', data_entry:'Data Entry' };
 
 // ── Render the portal from the user's claims ─────────────────
 function renderPortal(user, claims) {
