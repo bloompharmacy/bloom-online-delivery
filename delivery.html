@@ -7,6 +7,19 @@
   <title>Bloom Delivery — تأكيد التوصيل</title>
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <!-- Installable driver app (PWA): own manifest + service worker, both scoped to this page -->
+  <link rel="manifest" href="manifest-driver.json">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Online Delivery">
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./sw-driver.js', { scope: './delivery.html' })
+          .catch(function (e) { console.warn('[Bloom Delivery] service worker not registered:', e && e.message); });
+      });
+    }
+  </script>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -3602,7 +3615,7 @@
     /* =====================================================================
        15. APP INIT — session restore + view routing
        ===================================================================== */
-    console.log('[Bloom Delivery] Build: 2026-12-09 — v3.2 (mobile card layout, day summary, route order kept across deliveries/midnight, shipping badge + full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
+    console.log('[Bloom Delivery] Build: 2026-12-09 — v3.3 (installable PWA, mobile card layout, day summary, route order kept across deliveries/midnight, shipping badge + full history paging + deferred settlement badge + payment tags + tel links + route ordering + customer WhatsApp + address translation + earlier-day reassignment)');
 
     wireEvents();
 
