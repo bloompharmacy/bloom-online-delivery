@@ -55,11 +55,12 @@ export const saveUser = onCall({region: "europe-west1"}, async (req) => {
   if (!EMAIL_RE.test(email)) {
     throw new HttpsError("invalid-argument", "A valid email is required (used for passcode resets).");
   }
-  if (role !== "staff" && role !== "store_admin") {
+  // data_entry = desk staff + limited dashboard (Orders, Transfers, Payout, Settlements read-only).
+  if (role !== "staff" && role !== "data_entry" && role !== "store_admin") {
     throw new HttpsError("permission-denied",
       "Super Admin accounts cannot be created or promoted from the dashboard.");
   }
-  if (callerRole === "store_admin" && role !== "staff") {
+  if (callerRole === "store_admin" && role !== "staff" && role !== "data_entry") {
     throw new HttpsError("permission-denied", "You can only manage staff accounts.");
   }
   if (!editing && !PASSCODE_RE.test(passcode)) {
@@ -81,7 +82,7 @@ export const saveUser = onCall({region: "europe-west1"}, async (req) => {
       throw new HttpsError("permission-denied", "Super Admin accounts cannot be edited from the dashboard.");
     }
     if (callerRole === "store_admin" &&
-        (before.role !== "staff" || before.store_id !== callerStore)) {
+        (!["staff", "data_entry"].includes(before.role) || before.store_id !== callerStore)) {
       throw new HttpsError("permission-denied", "You can only edit staff in your store.");
     }
     if (docIdIn === callerDocId && before.role !== role) {

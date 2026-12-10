@@ -11,7 +11,7 @@ const admin = require("firebase-admin");
 const {initializeApp, deleteApp} = require("firebase/app");
 const {getAuth, connectAuthEmulator, signInWithCustomToken, signInAnonymously} = require("firebase/auth");
 const {getFirestore, connectFirestoreEmulator, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc,
-  collection, query, where, getDocs} = require("firebase/firestore");
+  collection, query, where, getDocs, serverTimestamp} = require("firebase/firestore");
 
 const PROJECT = process.env.GCLOUD_PROJECT || "demo-bloom-online";
 const RULES = fs.readFileSync(path.join(__dirname, "..", "..", "firestore.rules"), "utf8");
@@ -238,6 +238,64 @@ async function client(uid, claims) {
   await allowed(setDoc(doc(mgr.db, "zones/Z9"), {name: "x"}), "manager writes zones");
   await allowed(getDoc(doc(mgr.db, "config/shippingMatrix")), "manager reads the payout matrix");
   await denied(setDoc(doc(drv.db, "config/shippingMatrix"), {matrix: {}}), "driver writes config");
+
+  // ── PR 29: data_entry (داتا إنتري / خدمة عملاء) = staff + limited dashboard ──
+  const de = await client("u-de", {role: "data_entry", store_id: "Online", user_id: "u_de"});
+  await adb.doc("users/u_de").set({username: "cs1", role: "data_entry", store_id: "Online", uid: "u-de", email: "cs1@bloom.test"});
+  const KD = "260100031_2026-12-09", KD2 = "260100032_2026-12-09";
+  await adb.doc(`delivery_confirm/${KD2}`).set({order_id: "260100032", agent_id: "DRV2", status: "Delivered", amount_collected: 50});
+  await adb.doc(`handover_log/${KD2}`).set({order_id: "260100032", agent_id: "DRV2", store_id: "Online", status: "Delivered", handover_ts: T});
+  // Handover desk: same as staff
+  await allowed(setDoc(doc(de.db, `handover_log/${KD}`), {order_id: "260100031", agent_id: "DRV1", store_id: "Online", status: "Handed Over", handover_ts: NOW}), "data_entry hands over an order");
+  await allowed(setDoc(doc(de.db, `order_index/${KD}`), {store_id: "Online"}), "data_entry writes order_index");
+  await allowed(getDocs(query(collection(de.db, "handover_log"), where("agent_id", "==", "DRV1"))), "data_entry lists handover_log");
+  await allowed(updateDoc(doc(de.db, `handover_log/${KD}`), {agent_id: "DRV2", reassigned_by: "cs1"}), "data_entry bulk-reassigns an undelivered handover");
+  await denied(updateDoc(doc(de.db, `handover_log/${KD}`), {isVoided: true}), "data_entry voids a handover");
+  await denied(updateDoc(doc(de.db, `handover_log/${KD2}`), {status: "Handed Over"}), "data_entry edits a delivered handover");
+  await denied(deleteDoc(doc(de.db, `handover_log/${KD2}`)), "data_entry deletes a delivered handover");
+  await allowed(updateDoc(doc(de.db, `delivery_confirm/${KD2}`), {settlement_status: "settled", settled_by: "cs1", settled_at: NOW,
+    originalPaymentMethod: "Cash", settledPaymentMethod: "InstaPay", paymentMethodChanged: true}), "data_entry settles cash (with method override)");
+  await allowed(addDoc(collection(de.db, "settlements"), {settled_by: "cs1", agent_id: "DRV2", total: 50}), "data_entry records a settlement");
+  await allowed(getDocs(collection(de.db, "settlements")), "data_entry reads settlements (report)");
+  await denied(updateDoc(doc(de.db, `delivery_confirm/${KD2}`), {return_approval_status: "Approved"}), "data_entry decides a return");
+  await denied(updateDoc(doc(de.db, `delivery_confirm/${KD2}`), {deferral_status: "Approved"}), "data_entry approves a deferral");
+  await allowed(deleteDoc(doc(de.db, `order_index/${KD}`)), "data_entry removes an undelivered order's index");
+  await allowed(deleteDoc(doc(de.db, `handover_log/${KD}`)), "data_entry deletes an undelivered handover");
+  // Dashboard reads: orders, transfers, reference data, payout ledger
+  await allowed(getDoc(doc(de.db, "orders/6784571605300")), "data_entry reads orders");
+  await allowed(getDoc(doc(de.db, "transfers/t1")), "data_entry reads transfers");
+  await denied(updateDoc(doc(de.db, "transfers/t1"), {status: "Approved", value: 30}), "data_entry approves a transfer");
+  await allowed(getDoc(doc(de.db, "config/shippingMatrix")), "data_entry reads the payout matrix");
+  await allowed(getDocs(collection(de.db, "deliveryAreas")), "data_entry reads delivery areas");
+  await allowed(getDoc(doc(de.db, "agent_payout/p1")), "data_entry reads agent_payout");
+  // Payout trips: record once, exact shape
+  const trip = (over) => Object.assign({agent_id: "DRV1", doc_key: KD2, order_id: "260100032", date: "2026-12-09", zone_name: "Line 1",
+    order_total: 50, from_zone: "Maadi", to_zone: "Haram", base_fee: 40, extra_fees: 10, shipping_fee: 50,
+    saved_by: "cs1", saved_at: serverTimestamp(), store_id: "Online"}, over || {});
+  await allowed(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip()), "data_entry records a payout trip (from/to + extra fees)");
+  await denied(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({shipping_fee: 999})), "data_entry overwrites a recorded trip");
+  await denied(deleteDoc(doc(de.db, `agent_payout/DRV1_${KD2}`)), "data_entry deletes a payout trip");
+  await denied(setDoc(doc(de.db, "agent_payout/DRV1_other"), trip({doc_key: "x_2026-12-09"})), "data_entry trip with a mismatched doc id");
+  await denied(setDoc(doc(de.db, `agent_payout/DRV2_${K2}`), trip({agent_id: "DRV2", doc_key: K2, is_paid: true})), "data_entry trip with extra fields");
+  await denied(setDoc(doc(de.db, `agent_payout/DRV2_${K2}`), trip({agent_id: "DRV2", doc_key: K2, shipping_fee: -5})), "data_entry trip with a negative fee");
+  await denied(setDoc(doc(de.db, `agent_payout/DRV2_${K2}`), trip({agent_id: "DRV2", doc_key: K2, store_id: "WN01"})), "data_entry trip for another store");
+  await denied(setDoc(doc(staff.db, `agent_payout/DRV2_${K2}`), trip({agent_id: "DRV2", doc_key: K2})), "staff records a payout trip");
+  // Blocked admin actions
+  await denied(setDoc(doc(de.db, "config/shippingMatrix"), {matrix: {}}), "data_entry edits the payout matrix prices");
+  await denied(setDoc(doc(de.db, "deliveryAreas/A9"), {name: "x"}), "data_entry edits delivery areas");
+  await denied(getDocs(collection(de.db, "users")), "data_entry lists users");
+  await allowed(getDoc(doc(de.db, "users/u_de")), "data_entry reads own profile");
+  await denied(updateDoc(doc(de.db, "users/u_de"), {role: "super_admin"}), "data_entry changes a role");
+  await denied(setDoc(doc(de.db, "users/new1"), {role: "staff"}), "data_entry creates a user");
+  await denied(updateDoc(doc(de.db, "agents/DRV1"), {status: "inactive"}), "data_entry deactivates a driver");
+  await denied(setDoc(doc(de.db, "zones/Z8"), {name: "x"}), "data_entry writes zones");
+  await denied(setDoc(doc(de.db, "stores/S9"), {name: "x"}), "data_entry writes stores");
+  await denied(getDoc(doc(de.db, "audit_log/a1")), "data_entry reads audit_log");
+  await allowed(addDoc(collection(de.db, "audit_log"), {action: "login"}), "data_entry writes audit_log");
+  await denied(deleteDoc(doc(de.db, "orders/6784571605300")), "data_entry deletes an order");
+  await denied(setDoc(doc(de.db, "dailyStats/2026-12-09"), {totalOrders: 0}), "data_entry writes dailyStats");
+  await denied(getDoc(doc(de.db, "user_secrets/2222")), "data_entry reads user_secrets");
+  await deleteApp(de.app);
 
   for (const c of [mgr, sa, staff, drv, anon, none]) await deleteApp(c.app);
   console.log(fails ? `\n${fails} of ${n} FAILED` : `\nALL ${n} PASSED`);

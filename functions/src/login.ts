@@ -28,7 +28,7 @@
  * initialization, and no admin call runs at this module's load time.
  *
  * CLAIMS CONTRACT (what rules v3 reads):
- *   user  → { role: 'staff'|'store_admin'|'super_admin', store_id, user_id }
+ *   user  → { role: 'staff'|'data_entry'|'store_admin'|'super_admin', store_id, user_id }
  *           user_id = passcode → self-read of own /users doc (staff heartbeat)
  *   agent → { role: 'agent', store_id, agent_id }
  *           agent_id → self-read of own /agents doc (driver heartbeat)
@@ -79,7 +79,7 @@ const WINDOW_MS = 15 * 60 * 1000; // rolling failure window
 const LOCKOUT_MS = 15 * 60 * 1000; // how long a locked identifier stays locked
 
 type LoginKind = "user" | "agent";
-const USER_ROLES_SET = new Set(["staff", "store_admin", "super_admin"]);
+const USER_ROLES_SET = new Set(["staff", "data_entry", "store_admin", "super_admin"]);
 
 /**
  * Verify an agent's password against the SEPARATED credential store.

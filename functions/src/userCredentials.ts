@@ -28,7 +28,7 @@ export const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 /** New / reset passcodes: 4–10 digits (legacy 3-digit codes still verify). */
 export const PASSCODE_RE = /^\d{4,10}$/;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export const USER_ROLES = ["staff", "store_admin", "super_admin"];
+export const USER_ROLES = ["staff", "data_entry", "store_admin", "super_admin"];
 
 const SCRYPT_N = 16384;
 const KEYLEN = 32;

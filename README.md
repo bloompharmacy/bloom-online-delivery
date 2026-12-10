@@ -9,8 +9,17 @@ Firebase project **`bloom-online-delivery`** (separate from the branches system)
 | `portal.html` — **Bloom Online Manager** | staff, managers | One sign-in (username + passcode). Managers see all 3 apps; staff see Handover + Delivery. Installable (PWA, `manifest.json`). |
 | `handover.html` — Online Handover | staff, managers | Scan Shopify barcodes, assign a route (`MAIN_ROUTES`) and driver, history with delivery details + WhatsApp. |
 | `delivery.html` — Online Delivery | drivers | Passcode login, Shopify-hydrated assigned orders, confirm / return, cash settlement, transfers. Installable on its own (PWA, `manifest-driver.json` + `sw-driver.js`, both scoped to `delivery.html`). |
-| `admin.html` — Online Delivery Manager | managers | Dashboard, Orders (+ return approval), Analytics, Reports, Users, Drivers, Zones, Payout Matrix. Tabs are linkable (`#/orders`, …). |
+| `admin.html` — Online Delivery Manager | managers, data entry | Dashboard, Orders (+ return approval), Analytics, Reports, Users, Drivers, Zones, Payout Matrix. Tabs are linkable (`#/orders`, …). |
 | `reset-passcode.html` | anyone with a reset email | "Forgot passcode?" lands here (Firebase email sign-in link) to set a new passcode. |
+
+## Roles
+| Role | Handover | Admin dashboard |
+|---|---|---|
+| `staff` | full desk access | — |
+| `data_entry` (داتا إنتري / خدمة عملاء) | same as staff | Orders + Transfers (view), Settlements report (view), Payout Matrix (record new trips; re-saving stays with managers) |
+| `store_admin` / `super_admin` | full | full |
+
+`firestore.rules` enforce the same limits (`isStaff()` includes `data_entry`; `agent_payout` create-only for it).
 
 ## Sign-in
 - **Staff / managers:** username + passcode everywhere. Passcodes are hashed server-side (`user_secrets`);

@@ -201,6 +201,16 @@ async function seed() {
   await mgr6.call("saveUser", {docId: created.docId, username: "Nour.A", email: "nour@bloom.eg", role: "staff", status: "active"});
   await expectErr(mgr6.call("saveUser", {username: "other", email: "nour@bloom.eg", role: "staff", passcode: "1234"}), "already-exists", "saveUser: email must be unique");
 
+  // ---- data_entry role (PR 29) ----
+  const deU = await mgr6.call("saveUser", {username: "cs.one", email: "cs.one@bloom.eg", role: "data_entry", passcode: "515151"});
+  ok((await db.doc(`users/${deU.docId}`).get()).data().role === "data_entry", "saveUser: store_admin creates a data_entry user");
+  const deS = await userLogin("cs.one", "515151");
+  ok(deS.claims.role === "data_entry" && deS.claims.store_id === "Online", "login: data_entry gets role claim data_entry");
+  await expectErr(deS.call("saveUser", {username: "zz2", email: "z2@bloom.eg", role: "staff", passcode: "1234"}), "permission-denied", "saveUser: data_entry cannot manage users");
+  await mgr6.call("saveUser", {docId: deU.docId, username: "cs.one", email: "cs.one@bloom.eg", role: "staff", status: "active"});
+  ok((await db.doc(`users/${deU.docId}`).get()).data().role === "staff", "saveUser: store_admin can switch data_entry ↔ staff");
+  await expectErr(mgr6.call("saveUser", {docId: deU.docId, username: "cs.one", email: "cs.one@bloom.eg", role: "store_admin", status: "active"}), "permission-denied", "saveUser: store_admin cannot promote data_entry/staff to manager");
+
   // ---- setOwnPasscode (reset page) ----
   c = client(); await signInAnonymously(c.auth);
   await expectErr(c.call("setOwnPasscode", {passcode: "1111"}), "permission-denied", "setOwnPasscode: anonymous caller refused");

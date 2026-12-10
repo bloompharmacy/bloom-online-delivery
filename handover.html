@@ -815,7 +815,7 @@ async function ensureClaims() {
 // Seamless auto-login from an existing non-anonymous [DEFAULT] session (portal
 // hand-off). Mirrors the email-login path: resolve the /users doc from the
 // passcode claim (or uid/email), build the session, and boot. Any miss leaves
-// the login screen visible. staff, store_admin and super_admin may all enter.
+// the login screen visible. staff, data_entry, store_admin and super_admin may all enter.
 async function tryClaimAutoLogin() {
   try {
     const cu = auth.currentUser;
@@ -823,7 +823,7 @@ async function tryClaimAutoLogin() {
     const res = await cu.getIdTokenResult();
     const claims = res.claims || {};
     const role = claims.role || '';
-    if (role !== 'super_admin' && role !== 'store_admin' && role !== 'staff') return;
+    if (role !== 'super_admin' && role !== 'store_admin' && role !== 'staff' && role !== 'data_entry') return;
     // Resolve the /users doc in STRICT priority order (non-empty candidates only),
     // identical to the email-login path, so a super_admin whose token lacks a
     // passcode claim is matched by uid/email to THEIR OWN doc — never to the first
