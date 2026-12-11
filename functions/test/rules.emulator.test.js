@@ -287,6 +287,23 @@ async function client(uid, claims) {
   // Blocked admin actions
   await denied(setDoc(doc(de.db, "config/shippingMatrix"), {matrix: {}}), "data_entry edits the payout matrix prices");
   await denied(setDoc(doc(de.db, "deliveryAreas/A9"), {name: "x"}), "data_entry edits delivery areas");
+  // PR 34: price versions (⚙️ Edit Prices) — managers only
+  const VER = {effective_from: "2026-12-11", matrix: {A: {B: 50}}, selfFees: {A: 20}, kind: "route", summary: "x", created_ms: 1, undone: false};
+  await allowed(setDoc(doc(mgr.db, "shipping_matrix_versions/v1"), VER), "branch manager creates a price version");
+  await allowed(setDoc(doc(sa.db, "shipping_matrix_versions/v2"), VER), "super_admin creates a price version");
+  await allowed(getDocs(collection(de.db, "shipping_matrix_versions")), "data_entry reads price versions (prices trips by date)");
+  await denied(setDoc(doc(de.db, "shipping_matrix_versions/v3"), VER), "data_entry creates a price version");
+  await denied(updateDoc(doc(de.db, "shipping_matrix_versions/v1"), {undone: true}), "data_entry undoes a price change");
+  await denied(setDoc(doc(staff.db, "shipping_matrix_versions/v4"), VER), "staff creates a price version");
+  await denied(getDocs(collection(staff.db, "shipping_matrix_versions")), "staff reads price versions");
+  await denied(getDocs(collection(drv.db, "shipping_matrix_versions")), "driver reads price versions");
+  await denied(setDoc(doc(mgr.db, "shipping_matrix_versions/v5"), {...VER, undone: true}), "manager creates an already-undone version");
+  await denied(updateDoc(doc(mgr.db, "shipping_matrix_versions/v1"), {matrix: {A: {B: 1}}}), "manager rewrites a saved version's prices");
+  await allowed(updateDoc(doc(mgr.db, "shipping_matrix_versions/v1"), {undone: true, undone_by: "os.mgr"}), "manager marks a version undone");
+  await denied(deleteDoc(doc(mgr.db, "shipping_matrix_versions/v1")), "manager deletes a price version");
+  await allowed(setDoc(doc(mgr.db, "config/shippingMatrix"), {matrix: {A: {B: 50}}}), "branch manager writes the live matrix");
+  await allowed(setDoc(doc(mgr.db, "deliveryAreas/NEW1"), {areaId: "NEW1", name: "New", selfFee: 20, isActive: true}), "branch manager adds a delivery area");
+  await denied(updateDoc(doc(de.db, "deliveryAreas/NEW1"), {selfFee: 1}), "data_entry changes a same-area fee");
   await denied(getDocs(collection(de.db, "users")), "data_entry lists users");
   await allowed(getDoc(doc(de.db, "users/u_de")), "data_entry reads own profile");
   await denied(updateDoc(doc(de.db, "users/u_de"), {role: "super_admin"}), "data_entry changes a role");
