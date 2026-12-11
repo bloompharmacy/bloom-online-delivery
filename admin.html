@@ -217,6 +217,7 @@
     .b-returned { background:var(--error-bg); color:#991b1b; }
     .b-noanswer { background:#ffedd5; color:#9a3412; }
     .b-postponed { background:var(--purple-bg); color:#5b21b6; }
+    .b-cancelled { background:#fde2e1; color:#7a271a; border:1px dashed #b42318; }
     .b-reassigned { background:#fef3c7; color:#92400e; }
     .b-voided { background:#f3f4f6; color:var(--muted); }
     .b-ontime { background:var(--success-bg); color:#065f46; }
@@ -555,6 +556,7 @@
                 <option value="Returned">Returned</option>
                 <option value="No Answer">No Answer</option>
                 <option value="Postponed">Postponed</option>
+                <option value="Cancelled">Cancelled · ملغى</option>
                 <option value="Reassigned">Reassigned</option>
                 <option value="Voided">Voided</option>
               </select>
@@ -585,7 +587,7 @@
           <div class="kpi"><span class="kpi-ico">📦</span><div class="kpi-label">Total (filtered)</div><div class="kpi-value" id="of-kpi-total">—</div><div class="kpi-sub" id="of-kpi-total-sub">matching records</div></div>
           <div class="kpi"><span class="kpi-ico">✅</span><div class="kpi-label">Delivered</div><div class="kpi-value success" id="of-kpi-delivered">—</div><div class="kpi-sub" id="of-kpi-delivered-sub">—</div></div>
           <div class="kpi"><span class="kpi-ico">⏳</span><div class="kpi-label">Pending</div><div class="kpi-value info" id="of-kpi-pending">—</div><div class="kpi-sub">handed over, not confirmed</div></div>
-          <div class="kpi"><span class="kpi-ico">⚠️</span><div class="kpi-label">Failed / Returned</div><div class="kpi-value error" id="of-kpi-failed">—</div><div class="kpi-sub">Returned / No Answer / Postponed</div></div>
+          <div class="kpi"><span class="kpi-ico">⚠️</span><div class="kpi-label">Failed / Returned</div><div class="kpi-value error" id="of-kpi-failed">—</div><div class="kpi-sub">Returned / No Answer / Postponed / Cancelled</div></div>
           <div class="kpi"><span class="kpi-ico">🚫</span><div class="kpi-label">Voided</div><div class="kpi-value" id="of-kpi-voided">—</div><div class="kpi-sub">excluded from totals below</div></div>
           <div class="kpi"><span class="kpi-ico">💰</span><div class="kpi-label">Shipping Revenue</div><div class="kpi-value bloom" id="of-kpi-revenue">—</div><div class="kpi-sub">EGP (excl. voided)</div></div>
           <div class="kpi"><span class="kpi-ico">⏱️</span><div class="kpi-label">Avg Delivery Time</div><div class="kpi-value warning" id="of-kpi-avg">—</div><div class="kpi-sub">delivered orders only</div></div>
@@ -834,11 +836,11 @@
         </div>
 
         <div class="panel">
-          <div class="panel-head"><div><div class="panel-title">⚠️ Failed / Returned Analysis by Zone</div><div class="panel-sub" style="margin-top:0;">Where deliveries fail most — Returned, No Answer and Postponed broken out per zone.</div></div></div>
+          <div class="panel-head"><div><div class="panel-title">⚠️ Failed / Returned Analysis by Zone</div><div class="panel-sub" style="margin-top:0;">Where deliveries fail most — Returned, No Answer, Postponed and Cancelled broken out per zone.</div></div></div>
           <div class="table-wrap"><div class="table-scroll">
             <table class="data" id="zone-fail-table">
-              <thead><tr><th>Zone</th><th>Branch</th><th>Total</th><th>Returned</th><th>No Answer</th><th>Postponed</th><th>Total Failed</th><th>Failure Rate</th></tr></thead>
-              <tbody id="zone-fail-body"><tr><td colspan="8" class="empty-state">Loading...</td></tr></tbody>
+              <thead><tr><th>Zone</th><th>Branch</th><th>Total</th><th>Returned</th><th>No Answer</th><th>Postponed</th><th>Cancelled</th><th>Total Failed</th><th>Failure Rate</th></tr></thead>
+              <tbody id="zone-fail-body"><tr><td colspan="9" class="empty-state">Loading...</td></tr></tbody>
             </table>
           </div></div>
         </div>
@@ -1381,9 +1383,11 @@ function getStatusBadge(status, isVoided=false) {
     'Returned':            'b-returned',
     'No Answer':           'b-noanswer',
     'Postponed':           'b-postponed',
+    'Cancelled':           'b-cancelled',
     'Voided':              'b-voided'
   };
   const cls = map[status] || 'b-handed';
+  if (status === 'Cancelled') return `<span class="badge b-cancelled">ملغى · Cancelled</span>`;
   return `<span class="badge ${cls}">${escapeHtml(status||'—')}</span>`;
 }
 function getPresetRange(preset) {
@@ -2512,12 +2516,12 @@ async function fetchDashboardKPIs(fromDate, toDate) {
  * Single source of truth for the RETURN APPROVAL GATE (ported from branches):
  *    - 'Returned' with return_approval_status 'Pending'/'Rejected' → 0
  *    - 'Returned' approved, or legacy returns with no approval field → fee
- *    - Delivered / Partially Delivered / No Answer / Postponed → fee (unchanged)
+ *    - Delivered / Partially Delivered / No Answer / Postponed / Cancelled → fee (unchanged)
  * Revenue only. Driver pay (Agent Share) still comes solely from the
  * /agent_payout ledger, which approving/rejecting a return never writes,
  * so a return's fee is never counted twice in payroll.
  */
-const REVENUE_FEE_STATUSES = ['Delivered', 'Partially Delivered', 'Returned', 'No Answer', 'Postponed'];
+const REVENUE_FEE_STATUSES = ['Delivered', 'Partially Delivered', 'Returned', 'No Answer', 'Postponed', 'Cancelled'];  // Cancelled = same policy as Postponed
 function revenueFeeForRow(r) {
   if (!REVENUE_FEE_STATUSES.includes(r.status)) return 0;
   if (r.status === 'Returned'
@@ -2535,7 +2539,7 @@ function _accumulateRowsToStats(st, rows) {
   st.delivered += live.filter(r => r.status === 'Delivered').length;
   st.partial += live.filter(r => r.status === 'Partially Delivered').length;
   st.pending += live.filter(r => r.status === 'Handed Over').length;
-  st.failed += live.filter(r => ['Returned','No Answer','Postponed'].includes(r.status)).length;
+  st.failed += live.filter(r => ['Returned','No Answer','Postponed','Cancelled'].includes(r.status)).length;
   
   live.forEach(r => {
     st.revenue += revenueFeeForRow(r);
@@ -2561,7 +2565,7 @@ function _computeRowsToDoc(rows, dateStr, storeId) {
     delivered: live.filter(r => r.status === 'Delivered').length,
     partial: live.filter(r => r.status === 'Partially Delivered').length,
     pending: live.filter(r => r.status === 'Handed Over').length,
-    failed: live.filter(r => ['Returned','No Answer','Postponed'].includes(r.status)).length,
+    failed: live.filter(r => ['Returned','No Answer','Postponed','Cancelled'].includes(r.status)).length,
     revenue: 0, drivers: [], durSum: 0, durCount: 0, perDriver: {}
   };
   
@@ -2637,7 +2641,7 @@ function renderDashboardKPIs(st) {
   $('#kpi-delivered-sub').textContent = st.total > 0 ? `${Math.round(totalDelivered/st.total*100)}% success rate` : '—';
   $('#kpi-pending').textContent   = st.pending.toLocaleString();
   $('#kpi-failed').textContent    = st.failed.toLocaleString();
-  $('#kpi-failed-sub').textContent= `Returned / No Answer / Postponed`;
+  $('#kpi-failed-sub').textContent= `Returned / No Answer / Postponed / Cancelled`;
   $('#kpi-drivers').textContent   = st.activeDrivers.toLocaleString();
   $('#kpi-avg-time').textContent  = st.avgTime !== null ? formatDuration(st.avgTime) : '—';
   $('#kpi-revenue').textContent   = formatEGP(st.revenue);
@@ -3250,7 +3254,7 @@ function renderOrdersSummary() {
   const live    = rows.filter(r => !r.isVoided);
   const delivered = live.filter(r => r.status === 'Delivered' || r.status === 'Partially Delivered').length;
   const pending   = live.filter(r => r.status === 'Handed Over').length;
-  const failed    = live.filter(r => ['Returned','No Answer','Postponed'].includes(r.status)).length;
+  const failed    = live.filter(r => ['Returned','No Answer','Postponed','Cancelled'].includes(r.status)).length;
   let revenue = 0, durSum = 0, durCount = 0;
   live.forEach(r => {
     revenue += revenueFeeForRow(r);
@@ -3909,7 +3913,7 @@ function drawTrendChart(rows, from, to) {
     if (!buckets[k]) return;
     buckets[k].handed++;
     if (r.status === 'Delivered' || r.status === 'Partially Delivered') buckets[k].delivered++;
-    else if (['Returned','No Answer','Postponed'].includes(r.status)) buckets[k].failed++;
+    else if (['Returned','No Answer','Postponed','Cancelled'].includes(r.status)) buckets[k].failed++;
   });
   const keys = Object.keys(buckets);
   const data = {
@@ -3928,7 +3932,7 @@ function drawStatusChart(rows) {
   const counts = {};
   rows.forEach(r => { counts[r.status] = (counts[r.status]||0)+1; });
   const labels = Object.keys(counts);
-  const colors = { 'Delivered':'#16a34a','Partially Delivered':'#22c55e','Handed Over':'#2563eb','Returned':'#dc2626','No Answer':'#f59e0b','Postponed':'#a855f7' };
+  const colors = { 'Delivered':'#16a34a','Partially Delivered':'#22c55e','Handed Over':'#2563eb','Returned':'#dc2626','No Answer':'#f59e0b','Postponed':'#a855f7','Cancelled':'#b42318' };
   if (_chartStatus) _chartStatus.destroy();
   _chartStatus = new Chart(ctx, {
     type:'doughnut',
@@ -3977,7 +3981,7 @@ function renderDriverPerf(rows) {
       if (typeof r.duration_minutes === 'number') g.durs.push(r.duration_minutes);
       g.revenue += Number(r.shipping_fee)||0;
     } else if (r.status === 'Returned') g.returned++;
-    else if (['No Answer','Postponed'].includes(r.status)) g.otherFailed++;
+    else if (['No Answer','Postponed','Cancelled'].includes(r.status)) g.otherFailed++;
     if (r.sla_status) { g.sla++; if (r.sla_status === 'On Time') g.onTime++; }
   });
   const list = Object.values(groups).sort((a,b) => b.delivered - a.delivered);
@@ -4014,7 +4018,7 @@ function renderBranchPerf(rows) {
     if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
       g.delivered++; g.revenue += Number(r.shipping_fee)||0;
       if (typeof r.duration_minutes === 'number') g.durs.push(r.duration_minutes);
-    } else if (['Returned','No Answer','Postponed'].includes(r.status)) g.failed++;
+    } else if (['Returned','No Answer','Postponed','Cancelled'].includes(r.status)) g.failed++;
   });
   const list = Object.values(groups).sort((a,b) => b.total - a.total);
   const tbody = $('#branch-perf-body');
@@ -4043,7 +4047,7 @@ function renderZonePerf(rows) {
     if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
       g.delivered++; g.revenue += Number(r.shipping_fee)||0;
       if (typeof r.duration_minutes === 'number') g.durs.push(r.duration_minutes);
-    } else if (['Returned','No Answer','Postponed'].includes(r.status)) g.failed++;
+    } else if (['Returned','No Answer','Postponed','Cancelled'].includes(r.status)) g.failed++;
   });
   const list = Object.values(groups).sort((a,b) => b.total - a.total);
   const tbody = $('#zone-perf-body');
@@ -4110,7 +4114,7 @@ function renderPeakVolumes(rows) {
     const b = hours[d.getHours()];
     b.total++;
     if (r.status === 'Delivered' || r.status === 'Partially Delivered') b.delivered++;
-    else if (['Returned', 'No Answer', 'Postponed'].includes(r.status)) b.failed++;
+    else if (['Returned', 'No Answer', 'Postponed', 'Cancelled'].includes(r.status)) b.failed++;
   });
   const grand = hours.reduce((a, b) => a + b.total, 0);
   const maxVol = hours.reduce((m, b) => Math.max(m, b.total), 0);
@@ -4149,19 +4153,20 @@ function renderZoneFailures(rows) {
   const groups = {};
   rows.forEach(r => {
     const k = r.zone_id || 'unknown';
-    if (!groups[k]) groups[k] = { name: r.zone_name, store_id: r.store_id, total: 0, returned: 0, noAnswer: 0, postponed: 0 };
+    if (!groups[k]) groups[k] = { name: r.zone_name, store_id: r.store_id, total: 0, returned: 0, noAnswer: 0, postponed: 0, cancelled: 0 };
     const g = groups[k];
     g.total++;
     if (r.status === 'Returned') g.returned++;
     else if (r.status === 'No Answer') g.noAnswer++;
     else if (r.status === 'Postponed') g.postponed++;
+    else if (r.status === 'Cancelled') g.cancelled++;
   });
   const list = Object.values(groups)
-    .map(g => { const failed = g.returned + g.noAnswer + g.postponed; return Object.assign(g, { failed, rate: g.total ? failed / g.total : 0 }); })
+    .map(g => { const failed = g.returned + g.noAnswer + g.postponed + g.cancelled; return Object.assign(g, { failed, rate: g.total ? failed / g.total : 0 }); })
     .filter(g => g.total > 0)
     .sort((a, b) => b.failed - a.failed || b.rate - a.rate);
   const tbody = $('#zone-fail-body');
-  if (list.length === 0) { tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No data</td></tr>'; return; }
+  if (list.length === 0) { tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No data</td></tr>'; return; }
   tbody.innerHTML = list.map(g => {
     const ratePct = Math.round(g.rate * 100);
     const rateColor = ratePct >= 25 ? 'var(--error)' : (ratePct >= 10 ? 'var(--warning)' : 'var(--success)');
@@ -4172,6 +4177,7 @@ function renderZoneFailures(rows) {
       <td>${g.returned}</td>
       <td>${g.noAnswer}</td>
       <td>${g.postponed}</td>
+      <td>${g.cancelled}</td>
       <td>${g.failed}</td>
       <td style="color:${rateColor};font-weight:600;">${ratePct}%</td>
     </tr>`;
@@ -4465,7 +4471,7 @@ async function generateReport() {
         if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
           x.deliv++;
           if (typeof r.duration_minutes === 'number') x.durs.push(r.duration_minutes);
-        } else if (['Returned', 'No Answer', 'Postponed'].includes(r.status)) {
+        } else if (['Returned', 'No Answer', 'Postponed', 'Cancelled'].includes(r.status)) {
           x.ret++;
         }
       });
@@ -4520,7 +4526,7 @@ async function generateReport() {
         if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
           g.deliv++;
           if (typeof r.duration_minutes === 'number') g.durs.push(r.duration_minutes);
-        } else if (['Returned','No Answer','Postponed'].includes(r.status)) {
+        } else if (['Returned','No Answer','Postponed','Cancelled'].includes(r.status)) {
           g.fail++;
         }
       });
