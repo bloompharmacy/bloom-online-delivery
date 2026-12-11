@@ -1370,6 +1370,99 @@ async function loadRules() {
     await H.ctx.close();
   }
 
+  // ---------------- PR 32: back-to-back driver logins, Cancelled, driver notes ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const T = admin.firestore.Timestamp.now();
+    const CID = "260187001", CKEY = `260187001_${today}`;
+    await db.doc(`orders/7${CID}`).set({shopifyOrderName: "#B" + CID, total_price: "80.00", financial_status: "pending",
+      customer: {first_name: "Cancel", last_name: "Me", phone: "01000000077"}, shipping_address: {address1: "7 Cancel St", city: "Cairo"}, line_items: [{}]});
+    await db.doc(`handover_log/${CKEY}`).set({order_id: CID, store_id: "Online", agent_id: "DRV1", zone_name: "Line 1", status: "Handed Over",
+      handover_ts: T, handover_by: "staff1", notes: "desk note 32"});
+    await db.doc(`order_index/${CKEY}`).set({store_id: "Online", date: today});
+
+    const D = await newPage(browser);
+    await D.page.goto(ORIGIN + "delivery.html");
+    await ready(D.page, "delivery.html");
+    await D.page.fill("#login-passcode", "7001");
+    await D.page.click("#btn-login");
+    ok(await waitFor(() => D.page.evaluate(() => document.getElementById("assigned-orders-list").innerText.includes("Cancel Me"))), "cancel: driver sees the order");
+    ok(await D.page.evaluate(() => !!document.querySelector('.status-card[data-status="Cancelled"]') && document.querySelector('.status-card[data-status="Cancelled"]').innerText.includes("ملغى")), "cancel: ملغى option next to مؤجل");
+    await D.page.locator(".order-assign-card", {hasText: "Cancel Me"}).locator('[data-act="open"]').click();
+    await D.page.waitForTimeout(800);
+    await D.page.click('.status-card[data-status="Cancelled"]');
+    ok(!(await visible(D.page, "#amount-collected")), "cancel: no payment fields (same as مؤجل)");
+    await D.page.fill("#confirm-notes", "customer cancelled at the door");
+    await D.page.click("#btn-submit");
+    ok(await waitFor(async () => ((await db.doc(`delivery_confirm/${CKEY}`).get()).data() || {}).status === "Cancelled"), "cancel: delivery_confirm saved as Cancelled");
+    const cc = (await db.doc(`delivery_confirm/${CKEY}`).get()).data() || {};
+    ok(cc.notes === "customer cancelled at the door" && !("return_approval_status" in cc), "cancel: note saved, no return-approval fields");
+    ok(((await db.doc(`handover_log/${CKEY}`).get()).data() || {}).status === "Cancelled", "cancel: handover_log status Cancelled");
+    await D.page.click("#btn-new-order");
+    await D.page.waitForTimeout(400);
+    await D.page.click('.tab-btn[data-tab="history"]');
+    await D.page.waitForTimeout(400);
+    await D.page.click("#btn-hist-search");
+    ok(await waitFor(() => D.page.evaluate(() => [...document.querySelectorAll(".history-status.cancelled")].some((e) => e.innerText.includes("ملغى")))), "cancel: driver history shows the ملغى badge");
+
+    // Back-to-back logins on the SAME page, no reload (was: false "كود الدخول غير صحيح").
+    for (const [code, agent] of [["7003", "DRV3"], ["7001", "DRV1"], ["7003", "DRV3"]]) {
+      await D.page.click("#btn-logout");
+      ok(await waitFor(() => visible(D.page, "#login-passcode")), "relogin: back on the login screen");
+      await D.page.fill("#login-passcode", code);
+      await D.page.click("#btn-login");
+      const okLogin = await waitFor(async () => JSON.parse((await ls(D.page)).bloom_os_agent_qa || "{}").agent_id === agent && await visible(D.page, "#btn-logout"), 15000);
+      ok(okLogin, "relogin: " + agent + " logs in on the first try after a logout " + await D.page.evaluate(() => document.getElementById("login-error").textContent));
+    }
+    ok(D.errors.length === 0, "cancel/relogin: delivery no page errors " + D.errors.join(" | "));
+    await D.ctx.close();
+
+    // Handover: ملغى badge + desk and driver notes; same-day re-handover allowed.
+    const H = await newPage(browser);
+    await H.page.goto(ORIGIN + "handover.html");
+    await ready(H.page, "handover.html");
+    await H.page.fill("#username-input", "staff1"); await H.page.fill("#passcode-input", "3333");
+    await H.page.click("#unlock-btn");
+    ok(await waitFor(() => visible(H.page, "#main-app")), "cancel: staff opens handover");
+    await H.page.click("#tab-history-btn");
+    await waitFor(() => H.page.evaluate(() => [...document.querySelectorAll("#h-agent option")].some((o) => o.value === "DRV1")));
+    await H.page.selectOption("#h-agent", "DRV1");
+    await H.page.click("#btn-search");
+    const row = () => H.page.evaluate((k) => { const it = document.querySelector(`#history-list .history-item[data-id="${k}"]`); return it ? it.innerText : ""; }, CKEY);
+    ok(await waitFor(async () => (await row()).includes("ملغى")), "cancel: handover History shows ملغى");
+    ok(await waitFor(async () => (await row()).includes("Driver: customer cancelled at the door")), "notes: driver note shown on the History row");
+    ok((await row()).includes("Desk: desk note 32"), "notes: desk note shown on the History row");
+    await H.page.click(`#history-list .history-item[data-id="${CKEY}"] .history-meta`);
+    ok(await waitFor(() => H.page.evaluate(() => /Driver Notes/.test(document.getElementById("history-list").textContent))), "notes: order details show Driver Notes for a non-delivered order");
+    // Re-dispatch the same order number (CS recovered it): allowed like مؤجل.
+    await H.page.click("#tab-scan-btn");
+    await H.page.waitForTimeout(300);
+    await H.page.fill("#order-id-input", CID);
+    await H.page.selectOption("#zone-select", {index: 1});
+    await H.page.click("#btn-add");
+    await H.page.waitForTimeout(200);
+    await H.page.selectOption("#agent-select", "DRV3");
+    await H.page.click("#btn-submit");
+    ok(await waitFor(async () => (await db.collection("handover_log").where("order_id", "==", CID).get()).docs.some((d) => d.id.startsWith(CKEY + "_r") && d.data().status === "Handed Over" && d.data().agent_id === "DRV3")),
+      "cancel: a Cancelled order can be handed over again with the same number");
+    ok(H.errors.length === 0, "cancel: handover no page errors " + H.errors.join(" | "));
+    await H.ctx.close();
+
+    // Admin: Cancelled badge + filter option.
+    const A = await newPage(browser);
+    await A.page.goto(ORIGIN + "admin.html");
+    await ready(A.page, "admin.html");
+    await A.page.fill("#login-username", "os.mgr");
+    await A.page.fill("#login-passcode", "2222");
+    await A.page.click("#btn-login");
+    await waitFor(() => A.page.evaluate(() => document.getElementById("view-app").classList.contains("active")));
+    await A.page.click('.nav-item[data-tab="orders"]');
+    ok(await waitFor(() => A.page.evaluate(() => [...document.querySelectorAll("#orders-body .badge.b-cancelled")].some((b) => b.innerText.includes("ملغى")))), "cancel: admin Orders shows the ملغى badge");
+    ok(await A.page.evaluate(() => !!document.querySelector('#of-status option[value="Cancelled"]')), "cancel: admin status filter has Cancelled");
+    ok(A.errors.length === 0, "cancel: admin no page errors " + A.errors.join(" | "));
+    await A.ctx.close();
+  }
+
   // ---------------- BULK REASSIGN / DELETE UNDELIVERED (PR 25) ----------------
   {
     const today = new Date().toISOString().split("T")[0];

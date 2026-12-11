@@ -638,6 +638,7 @@
     .history-status.returned  { background: var(--error-bg);   color: #7f1d1d; }
     .history-status.noanswer  { background: var(--warning-bg); color: #78350f; }
     .history-status.postponed { background: #e5e7eb;            color: #374151; }
+    .history-status.cancelled { background: #fde2e1;            color: #7a271a; border: 1px dashed #b42318; }
     .history-status.transfer  { background: #ede9fe;            color: #5b21b6; }
     .history-empty {
       text-align: center;
@@ -1067,8 +1068,11 @@
           <div class="status-card" data-status="No Answer">
             <span class="status-icon">☎</span> لا يرد
           </div>
-          <div class="status-card full" data-status="Postponed">
+          <div class="status-card" data-status="Postponed">
             <span class="status-icon">⏰</span> مؤجل
+          </div>
+          <div class="status-card" data-status="Cancelled">
+            <span class="status-icon">⊘</span> ملغى
           </div>
         </div>
 
@@ -1364,6 +1368,21 @@
     // Anonymous auth at module load — required for Firestore rules baseline.
     await signInAnonymously(auth);
 
+    // PR 32: logout signs the Firebase user out, but the anonymous sign-in
+    // above only ran at page load. The next login() call then went out with no
+    // user → the callable answered "unauthenticated" → "كود الدخول غير صحيح"
+    // until a hard refresh. Logout now goes through driverSignOut(), and every
+    // login first waits for that sign-out and signs in anonymously again.
+    let _signOutPromise = null;
+    function driverSignOut() {
+      _signOutPromise = auth.signOut().catch(() => {});
+      return _signOutPromise;
+    }
+    async function ensureAnonAuth() {
+      if (_signOutPromise) { await _signOutPromise; _signOutPromise = null; }
+      if (!auth.currentUser) await signInAnonymously(auth);
+    }
+
     /* =====================================================================
        2. CONSTANTS — status/payment labels, zone meta, session key
        ===================================================================== */
@@ -1376,6 +1395,7 @@
       'Returned':            'مرتجع',
       'No Answer':           'لا يرد',
       'Postponed':           'مؤجل',
+      'Cancelled':           'ملغى',
       'Transfer':            'تحويل',
       'Reassigned':          'حُوِّل لمندوب آخر'
     };
@@ -1390,6 +1410,7 @@
       'Returned':            'returned',
       'No Answer':           'noanswer',
       'Postponed':           'postponed',
+      'Cancelled':           'cancelled',
       'Transfer':            'transfer',
       'Reassigned':          'postponed'
     };
@@ -1603,7 +1624,7 @@
         clearSession();
         _session   = null;
         _storeName = '';
-        try { auth.signOut().catch(() => {}); } catch (e) {}
+        try { driverSignOut(); } catch (e) {}
         try { resetForm && resetForm(true); } catch(_) {}
         showView('login');
         _forceLogoutInProgress = false;
@@ -1726,6 +1747,7 @@
            { role:'agent', store_id, agent_id }. Fast path passes the cached
            agent_id; otherwise the callable resolves it by password (a password
            query on /agents is denied under v3, so the server does the lookup). */
+        await ensureAnonAuth();   // PR 32: a user must exist after a logout
         const qa = _loadQuickAuth();
         const useFast = !!(qa && qa.passcode === passcode && qa.agent_id);
 
@@ -1736,9 +1758,12 @@
         }
         const showLoginErr = (err) => {
           hideLoader();
-          errBox.textContent = (err && err.code === 'functions/resource-exhausted')
+          const code = (err && err.code) || '';
+          errBox.textContent = code === 'functions/resource-exhausted'
             ? 'محاولات كثيرة. انتظر قليلاً وحاول مرة أخرى.'
-            : 'كود الدخول غير صحيح';
+            : (code === 'functions/permission-denied' || code === 'functions/invalid-argument')
+              ? 'كود الدخول غير صحيح'
+              : 'تعذّر الاتصال — تأكد من الإنترنت وحاول مرة أخرى';   // network / session, NOT a wrong code
         };
 
         let claims;
@@ -1817,7 +1842,7 @@
           // SECURITY (v3): drop the Firebase Auth user so the driver's claims
           // ({role:'agent', agent_id, store_id}) can't carry over to the next
           // driver who logs in on this shared device.
-          try { auth.signOut().catch(() => {}); } catch (e) {}
+          try { driverSignOut(); } catch (e) {}
           resetForm(true);
           showView('login');
           showToast('تم تسجيل الخروج', 'info');

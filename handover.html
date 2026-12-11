@@ -170,6 +170,9 @@
     .history-id { font-weight:700; font-size:14px; font-family:monospace; }
     .status-badge { font-size:11px; font-weight:600; padding:3px 10px; border-radius:var(--radius-full); }
     .s-handed{background:#dbeafe;color:#1e40af} .s-delivered{background:#d1fae5;color:#065f46} .s-returned{background:#fee2e2;color:#991b1b}
+    .s-cancelled{background:#fde2e1;color:#7a271a;border:1px dashed #b42318}
+    .h-note{font-size:12px;margin-top:4px;padding:4px 8px;border-radius:6px;background:#fffbeb;color:#78350f;white-space:pre-wrap;word-break:break-word}
+    .h-note.desk{background:#f3f4f6;color:#374151}
     .history-meta { font-size:12px; color:var(--muted); margin-top:5px; line-height:1.6; }
     .hb-cb { width:18px; height:18px; accent-color:var(--bloom, #c8102e); margin-right:8px; vertical-align:middle; }
     .hb-lock { font-size:12px; margin-right:8px; opacity:.55; cursor:help; }
@@ -407,7 +410,7 @@
 // Build verification — confirms which deploy is live in browser console
 console.log('[Bloom Handover] Build: 2026-12-09 — v3.5 (bulk reassign/delete undelivered handovers, settlement, deferral)');
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, startAfter, runTransaction, setDoc, updateDoc, writeBatch, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import { getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, startAfter, runTransaction, setDoc, updateDoc, writeBatch, serverTimestamp, Timestamp, enableIndexedDbPersistence, onSnapshot, documentId } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { getAuth, signInAnonymously, signOut, onAuthStateChanged,
   signInWithCustomToken, sendSignInLinkToEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
@@ -1506,7 +1509,7 @@ async function submitHandover() {
   // Statuses that allow the same Order ID to be re-entered on the same day.
   // An order that is still active (Handed Over) or successfully completed
   // (Delivered / Partially Delivered) must remain blocked as a true duplicate.
-  const REENTERABLE_STATUSES = ['Returned', 'No Answer', 'Postponed', 'Voided'];
+  const REENTERABLE_STATUSES = ['Returned', 'No Answer', 'Postponed', 'Cancelled', 'Voided'];
 
   // Per-order commit (ported from branches). Each order keeps its OWN
   // transaction so the duplicate check + writes stay atomic per order; orders
@@ -1785,6 +1788,7 @@ function stlRowHtml(r) {
         '</select>') +
       '<div class="meta">Driver recorded: ' + escapeHtml(label) + (r.day ? ' · delivered ' + escapeHtml(r.day) : '') +
         (r.c.deferral_note ? ' · ' + escapeHtml(r.c.deferral_note) : '') + '</div>' +
+      (r.c.notes ? '<div class="h-note" style="width:100%">📝 Driver: ' + escapeHtml(r.c.notes) + '</div>' : '') +
       action +
       (action ? '<div class="stl-defer-form" data-form="' + escapeHtml(r.key) + '">' +
         '<input type="text" maxlength="200" placeholder="سبب التأجيل (اختياري)" data-note="' + escapeHtml(r.key) + '">' +
@@ -2025,10 +2029,34 @@ async function loadHistory() {
     if (usedFallback) showToast('Index not deployed — results may be incomplete for large date ranges', 'warning');
     renderHistory(data);
     setTimeout(() => { wireHistoryDeleteButtons(); wireHistoryItemExpansion(); wireHistoryBulk(); }, 50);
+    loadHistoryDriverNotes(data);   // background, display only
   } catch(e) {
     hideLoader();
     showToast('Error: ' + e.message, 'error');
     console.error(e);
+  }
+}
+
+// PR 32: driver notes live on delivery_confirm/{key}.notes (written by
+// delivery.html on confirm). Show them on each History row the driver answered.
+let _histNotesSeq = 0;
+async function loadHistoryDriverNotes(data) {
+  const seq = ++_histNotesSeq;
+  const keys = data.filter(r => r.status && r.status !== 'Handed Over' && r.status !== 'Reassigned')
+    .map(r => r.id || r.order_id);
+  for (let i = 0; i < keys.length; i += 30) {
+    let snap;
+    try {
+      snap = await getDocs(query(collection(db, 'delivery_confirm'), where(documentId(), 'in', keys.slice(i, i + 30))));
+    } catch (e) { console.warn('[history] driver notes skipped:', e && e.code); return; }
+    if (seq !== _histNotesSeq) return;   // a newer search replaced the list
+    snap.forEach(d => {
+      const c = d.data() || {};
+      const note = c.notes || c.driver_notes || '';
+      if (!note) return;
+      const el = document.querySelector('.h-driver-note[data-note-for="' + CSS.escape(d.id) + '"]');
+      if (el) el.innerHTML = '<div class="h-note">📝 Driver: ' + escapeHtml(note) + '</div>';
+    });
   }
 }
 
@@ -2037,7 +2065,8 @@ function renderHistory(data) {
   // Cache the rendered dataset so deleteAllFiltered (manager-only) can act on it
   window._currentHistoryData = data;
   if (!data.length) { c.innerHTML = '<div class="empty-state">No records found</div>'; return; }
-  const sBadge = s => s==='Delivered'?'s-delivered':s==='Returned'?'s-returned':'s-handed';
+  const sBadge = s => s==='Delivered'?'s-delivered':s==='Returned'?'s-returned':s==='Cancelled'?'s-cancelled':'s-handed';
+  const sLabel = s => s==='Cancelled' ? 'ملغى · Cancelled' : s==='Postponed' ? 'مؤجل · Postponed' : (s || '');
 
   // Delete actions are restricted to branch managers (role === 'store_admin').
   // Regular handover staff can use the per-order ✕ in the staging list ONLY
@@ -2087,11 +2116,13 @@ function renderHistory(data) {
               : '<span class="hb-lock" title="Delivered or already processed by the driver — cannot be moved or deleted">🔒</span>') +
           '<span class="history-id">' + r.order_id + '</span></span>' +
           '<div style="display:flex;gap:6px;align-items:center">' +
-            '<span class="status-badge ' + sBadge(r.status) + '">' + r.status + '</span>' +
+            '<span class="status-badge ' + sBadge(r.status) + '">' + escapeHtml(sLabel(r.status)) + '</span>' +
             deleteBtn +
           '</div>' +
         '</div>' +
         '<div class="history-meta">👤 ' + agentName + ' · <span class="zone-pill ' + zoneMeta.pill + '" style="font-size:10px;padding:1px 7px">' + zoneLabel + '</span> · 🕐 ' + ts + '<br>By: ' + r.handover_by + '</div>' +
+        (r.notes ? '<div class="h-note desk">🗒 Desk: ' + escapeHtml(r.notes) + '</div>' : '') +
+        '<div class="h-driver-note" data-note-for="' + escapeHtml(r.id || r.order_id) + '"></div>' +
       '</div>';
     }).join('');
 }
@@ -2272,12 +2303,16 @@ async function toggleOrderDetail(docId, agentId, status, containerEl) {
         html += '<div class="detail-row">💳 Payment: <strong>' + escapeHtml(payMethod) + '</strong></div>';
       }
 
+      html += '</div>';
+    }
+
+    // Driver outcome + note (any status: postponed, cancelled, no answer, …).
+    if (confirmData) {
       const driverNotes = confirmData.notes || confirmData.driver_notes || confirmData.comment || '';
       if (driverNotes) {
-        html += '<div class="detail-row">📝 Notes: <em>' + escapeHtml(driverNotes) + '</em></div>';
+        html += '<div class="detail-section"><div class="detail-section-title">Driver Notes · ملاحظات المندوب</div>' +
+          '<div class="h-note">📝 ' + escapeHtml(driverNotes) + '</div></div>';
       }
-
-      html += '</div>';
     }
 
     // ── (c) Cashier settlement status ────────────────────────────────────────
