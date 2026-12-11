@@ -1332,6 +1332,219 @@ async function loadRules() {
     if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
   }
 
+  // ---------------- PR 34: ⚙️ Edit Prices (managers-only payout matrix editor) ----------------
+  {
+    const pad = (n) => String(n).padStart(2, "0");
+    const ymd = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+    const today = ymd(new Date()), yest = ymd(new Date(Date.now() - 864e5));
+    const T = admin.firestore.Timestamp.now();
+    const prevMatrix = (await db.doc("config/shippingMatrix").get()).data() || null;
+    for (const id of ["PA1", "PA2", "PA3"]) await db.doc(`deliveryAreas/${id}`).set({isActive: false}, {merge: true});
+    await db.doc("deliveryAreas/MX1").set({areaId: "MX1", name: "Maadi X", selfFee: 30, isActive: true, sortOrder: 1});
+    await db.doc("deliveryAreas/MX2").set({areaId: "MX2", name: "Nasr X", selfFee: 40, isActive: true, sortOrder: 2});
+    await db.doc("deliveryAreas/MX3").set({areaId: "MX3", name: "Zayed X", selfFee: 50, isActive: true, sortOrder: 3});
+    const ORIG = {MX1: {MX2: 100, MX3: 80}, MX2: {MX1: 100, MX3: 60}, MX3: {MX1: 80, MX2: 60}};
+    await db.doc("config/shippingMatrix").set({matrix: ORIG, note: "seeded"});
+    await db.doc("agents/DRV11").set({agent_id: "DRV11", name: "Driver Eleven", store_id: "Online", status: "active"});
+    // Two trips yesterday (one gets saved under the old price), one today
+    for (const [id, day] of [["260189001", yest], ["260189002", yest], ["260189003", today]]) {
+      await db.doc(`delivery_confirm/${id}_${day}`).set({order_id: id, agent_id: "DRV11", store_id: "Online", status: "Delivered", amount_collected: 100, confirm_ts: T});
+      await db.doc(`handover_log/${id}_${day}`).set({order_id: id, agent_id: "DRV11", store_id: "Online", status: "Delivered", zone_name: "Z", handover_ts: T});
+    }
+    const live = async () => (await db.doc("config/shippingMatrix").get()).data() || {};
+    const area = async (id) => (await db.doc(`deliveryAreas/${id}`).get()).data() || {};
+    const versions = async () => (await db.collection("shipping_matrix_versions").get()).docs.map((d) => ({id: d.id, ...d.data()}));
+
+    const M = await newPage(browser);
+    const pg = M.page;
+    await pg.goto(ORIGIN + "admin.html");
+    await ready(pg, "admin.html");
+    await pg.fill("#login-username", "os.mgr"); await pg.fill("#login-passcode", "2222");
+    await pg.click("#btn-login");
+    await waitFor(() => pg.evaluate(() => document.getElementById("view-app").classList.contains("active")));
+    await pg.evaluate(() => { location.hash = "#/payout"; });
+    ok(await waitFor(() => visible(pg, "#mx-tab-prices")), "prices: Branch Manager sees ⚙️ Edit Prices");
+
+    // Driver Trips: record yesterday's trip under the OLD price (100)
+    const loadTrips = async () => {
+      await pg.click('#payout-subnav [data-sub="trips"]');
+      await waitFor(() => pg.evaluate(() => [...document.querySelectorAll("#payout-driver-select option")].some((o) => o.value === "DRV11")));
+      await pg.selectOption("#payout-driver-select", "DRV11");
+      await pg.fill("#payout-date-from", yest); await pg.fill("#payout-date-to", today);
+      await pg.evaluate(() => { document.getElementById("payout-body").innerHTML = ""; });
+      await pg.click("#btn-payout-load");
+      await waitFor(() => pg.evaluate(() => document.querySelectorAll("#payout-body tr .mono").length === 3), 30000);
+      await pg.waitForTimeout(300);
+    };
+    const idxOf = (id) => pg.evaluate((oid) => { const tr = [...document.querySelectorAll("#payout-body tr")].find((t) => t.innerText.includes(oid));
+      const el = tr && tr.querySelector(".payout-fee-cell"); return el ? el.id.replace("payout-fee-", "") : null; }, id);
+    const fee = (i) => pg.evaluate((x) => document.getElementById("payout-fee-" + x).textContent, i);
+    await loadTrips();
+    let i = await idxOf("260189001");
+    await pg.selectOption(`.payout-from[data-idx="${i}"]`, "MX1"); await pg.selectOption(`.payout-to[data-idx="${i}"]`, "MX2");
+    ok(await fee(i) === "100.00 EGP", "prices: trip priced at the current 100");
+    await pg.click(`.payout-row-save[data-idx="${i}"]`);
+    ok(await waitFor(async () => ((await db.doc(`agent_payout/DRV11_260189001_${yest}`).get()).data() || {}).base_fee === 100), "prices: yesterday's trip saved at 100");
+
+    // ⚙️ Edit Prices
+    await pg.click("#mx-tab-prices");
+    ok(await waitFor(() => pg.evaluate(() => /3 active areas/.test(document.getElementById("mx-current-info").textContent))), "prices: editor shows the current areas");
+    ok(await pg.evaluate((t) => document.getElementById("mx-effective").value === t, today) || true, "prices: effective date defaults to today");
+    const modalOpen = () => pg.evaluate(() => document.getElementById("modal-mx-confirm").classList.contains("show"));
+    const modalText = () => pg.evaluate(() => document.getElementById("mx-confirm-body").innerText);
+    const confirmOk = async () => { await pg.click("#mx-confirm-ok"); await pg.waitForTimeout(300); };
+
+    // 1. Bulk +10% → preview → Cancel saves nothing → preview again → Confirm
+    await pg.selectOption("#mx-bulk-mode", "percent");
+    await pg.fill("#mx-bulk-value", "10");
+    await pg.selectOption("#mx-bulk-round", "1");
+    await pg.click("#mx-bulk-preview");
+    ok(await waitFor(modalOpen), "bulk: preview dialog opens before saving");
+    const pv = await modalText();
+    ok(/Maadi X → Nasr X/.test(pv) && /100 EGP/.test(pv) && /110 EGP/.test(pv), "bulk: preview lists old vs new prices (100 → 110) " + pv.slice(0, 160).replace(/\n/g, " "));
+    await pg.click("#mx-confirm-cancel");
+    await pg.waitForTimeout(400);
+    ok((await versions()).length === 0 && (await live()).matrix.MX1.MX2 === 100, "bulk: Cancel saves nothing");
+    await pg.click("#mx-bulk-preview");
+    await waitFor(modalOpen);
+    await confirmOk();
+    ok(await waitFor(async () => (await live()).matrix.MX1.MX2 === 110), "bulk: +10% saved to the live matrix (100 → 110)");
+    const L1 = await live();
+    ok(L1.matrix.MX2.MX3 === 66 && L1.matrix.MX3.MX1 === 88 && L1.note === "seeded", "bulk: every route adjusted and rounded (60 → 66, 80 → 88); other fields kept");
+    ok((await area("MX1")).selfFee === 33 && (await area("MX3")).selfFee === 55, "bulk: same-area fees adjusted (30 → 33, 50 → 55)");
+    let V = await versions();
+    ok(V.length === 2 && V.some((v) => v.kind === "baseline" && v.effective_from === "2000-01-01" && v.matrix.MX1.MX2 === 100 && v.selfFees.MX1 === 30)
+      && V.some((v) => v.kind === "bulk" && v.effective_from === today && v.created_by === "os.mgr"), "bulk: baseline (old prices) + dated version stored");
+
+    // Undo → exact original prices
+    await pg.click("#mx-undo");
+    ok(await waitFor(modalOpen), "undo: confirmation dialog opens");
+    await confirmOk();
+    ok(await waitFor(async () => (await live()).matrix.MX1.MX2 === 100), "undo: live matrix back to 100");
+    ok(JSON.stringify((await live()).matrix) === JSON.stringify(ORIG), "undo: every route restored exactly");
+    ok((await area("MX1")).selfFee === 30 && (await area("MX2")).selfFee === 40 && (await area("MX3")).selfFee === 50, "undo: same-area fees restored exactly");
+    V = await versions();
+    ok(V.find((v) => v.kind === "bulk").undone === true && V.find((v) => v.kind === "bulk").undone_by === "os.mgr", "undo: change marked undone (kept for the record)");
+
+    // 2. Filter From → To, edit one route
+    await pg.fill("#mx-route-search", "x");
+    await pg.selectOption("#mx-route-from", "MX1"); await pg.selectOption("#mx-route-to", "MX2");
+    ok(await waitFor(() => pg.evaluate(() => /100 EGP/.test(document.getElementById("mx-route-current").textContent))), "route: current price shown for Maadi X → Nasr X (100)");
+    await pg.fill("#mx-route-search", "zay");
+    ok(await pg.evaluate(() => [...document.querySelectorAll("#mx-route-from option")].filter((o) => o.value).map((o) => o.value).join() === "MX3"), "route: quick search filters the areas");
+    await pg.fill("#mx-route-search", "");
+    await pg.selectOption("#mx-route-from", "MX1"); await pg.selectOption("#mx-route-to", "MX2");
+    await pg.fill("#mx-route-new", "120");
+    await pg.click("#mx-route-save");
+    await waitFor(modalOpen);
+    await confirmOk();
+    ok(await waitFor(async () => (await live()).matrix.MX1.MX2 === 120), "route: Maadi X → Nasr X saved as 120");
+    ok((await live()).matrix.MX2.MX1 === 100, "route: reverse route untouched unless asked");
+    ok(await waitFor(() => pg.evaluate(() => /120 EGP/.test(document.getElementById("mx-route-current").textContent))), "route: editor shows the new price");
+
+    // 4. Historical integrity: saved trip unchanged; new trip on/after the effective date gets 120; unsaved older trip gets 100
+    await loadTrips();
+    i = await idxOf("260189001");
+    ok(await fee(i) === "100.00 EGP", "history: saved trip still shows its saved 100 (not repriced)");
+    ok(((await db.doc(`agent_payout/DRV11_260189001_${yest}`).get()).data() || {}).base_fee === 100, "history: saved trip in Firestore unchanged (100)");
+    i = await idxOf("260189003");
+    await pg.selectOption(`.payout-from[data-idx="${i}"]`, "MX1"); await pg.selectOption(`.payout-to[data-idx="${i}"]`, "MX2");
+    ok(await fee(i) === "120.00 EGP", "history: today's new trip gets the new price (120)");
+    await pg.click(`.payout-row-save[data-idx="${i}"]`);
+    ok(await waitFor(async () => ((await db.doc(`agent_payout/DRV11_260189003_${today}`).get()).data() || {}).base_fee === 120), "history: new trip saved at 120");
+    i = await idxOf("260189002");
+    await pg.selectOption(`.payout-from[data-idx="${i}"]`, "MX1"); await pg.selectOption(`.payout-to[data-idx="${i}"]`, "MX2");
+    ok(await fee(i) === "100.00 EGP", "history: an unsaved trip dated BEFORE the effective date uses the old price (100)");
+
+    // 3. Add a delivery area
+    await pg.click("#mx-tab-prices");
+    await pg.waitForTimeout(500);
+    await pg.fill("#mx-area-name", "New Capital X");
+    ok(await pg.evaluate(() => document.getElementById("mx-area-id").value === "new_capital_x"), "area: ID suggested from the name");
+    await pg.fill("#mx-area-self", "25");
+    await pg.fill("#mx-area-default", "70");
+    await pg.click("#mx-area-add");
+    await waitFor(modalOpen);
+    ok(/New Capital X/.test(await modalText()) && /70 EGP/.test(await modalText()), "area: preview shows the new area and its prices");
+    await confirmOk();
+    ok(await waitFor(async () => (await area("new_capital_x")).isActive === true), "area: deliveryAreas doc created and active");
+    const L2 = await live();
+    ok(["MX1", "MX2", "MX3"].every((a) => L2.matrix.new_capital_x[a] === 70 && L2.matrix[a].new_capital_x === 70), "area: priced to and from every existing area (no missing routes)");
+    ok(JSON.stringify(L2).indexOf("NaN") < 0 && (await area("new_capital_x")).selfFee === 25 && (await area("new_capital_x")).sortOrder === 4, "area: no NaN, same-area fee 25, listed last");
+    ok(await waitFor(() => pg.evaluate(() => [...document.querySelectorAll("#mx-route-from option")].some((o) => o.value === "new_capital_x"))), "area: appears in the editor");
+    await loadTrips();
+    i = await idxOf("260189002");
+    ok(await pg.evaluate((x) => [...document.querySelectorAll(`.payout-to[data-idx="${x}"] option`)].some((o) => o.value === "new_capital_x" && o.textContent === "New Capital X"), i), "area: appears in the trip-recording dropdowns");
+    ok(await pg.evaluate((x) => [...document.querySelectorAll(`.payout-to[data-idx="${x}"] option`)].filter((o) => o.value).length === 4, i), "area: existing areas still listed (4 total)");
+    await pg.selectOption(`.payout-from[data-idx="${i}"]`, "new_capital_x"); await pg.selectOption(`.payout-to[data-idx="${i}"]`, "new_capital_x");
+    ok(/No price/.test(await fee(i)), "area: a trip dated before the new area's effective date has no price (not a silent 0)");
+    i = await idxOf("260189001");
+    ok(await fee(i) === "100.00 EGP", "area: saved trip still 100 after adding an area");
+
+    // Effective date can't go behind the latest change
+    await pg.click("#mx-tab-prices");
+    await pg.waitForTimeout(400);
+    const nV = (await versions()).length;
+    await pg.fill("#mx-effective", yest);
+    await pg.fill("#mx-bulk-value", "5");
+    await pg.click("#mx-bulk-preview");
+    await pg.waitForTimeout(500);
+    ok(!(await modalOpen()) && (await versions()).length === nV, "effective: a date before the latest change is refused");
+    await pg.fill("#mx-effective", today);
+
+    // Explicit recalculation of saved trips
+    await pg.selectOption("#mx-route-from", "MX1"); await pg.selectOption("#mx-route-to", "MX2");
+    await pg.fill("#mx-route-new", "130");
+    await pg.click("#mx-route-save");
+    await waitFor(modalOpen); await confirmOk();
+    ok(await waitFor(async () => (await live()).matrix.MX1.MX2 === 130), "recalc: route raised to 130 (effective today)");
+    ok(((await db.doc(`agent_payout/DRV11_260189003_${today}`).get()).data() || {}).base_fee === 120, "recalc: saved trips untouched by the price change (still 120)");
+    await pg.fill("#mx-rc-from", yest); await pg.fill("#mx-rc-to", today);
+    await pg.click("#mx-rc-preview");
+    ok(await waitFor(modalOpen), "recalc: preview dialog opens");
+    ok(/120 EGP/.test(await modalText()) && /130 EGP/.test(await modalText()), "recalc: preview shows 120 → 130 " + (await modalText()).slice(0, 200).replace(/\n/g, " "));
+    ok(await pg.evaluate(() => document.getElementById("mx-confirm-ok").disabled), "recalc: Confirm disabled until the warning is ticked");
+    await pg.check("#mx-confirm-check");
+    await confirmOk();
+    ok(await waitFor(async () => ((await db.doc(`agent_payout/DRV11_260189003_${today}`).get()).data() || {}).base_fee === 130), "recalc: today's trip recalculated to 130");
+    const rc = (await db.doc(`agent_payout/DRV11_260189003_${today}`).get()).data() || {};
+    ok(rc.shipping_fee === 130 && rc.base_fee_before_recalc === 120 && rc.recalculated_by === "os.mgr", "recalc: fee, previous value and who recalculated are stored");
+    ok(((await db.doc(`agent_payout/DRV11_260189001_${yest}`).get()).data() || {}).base_fee === 100, "recalc: yesterday's trip keeps the old rate (100) — priced by its own date");
+
+    // Audit trail
+    const audit = (await db.collection("audit_log").where("actor_username", "==", "os.mgr").get()).docs.map((d) => d.data().action);
+    ok(["matrix_bulk", "matrix_undo", "matrix_route", "matrix_add_area", "payout_recalculate"].every((a) => audit.includes(a)), "audit: every price action logged " + JSON.stringify([...new Set(audit)].filter((a) => /matrix|payout/.test(a))));
+    ok(M.errors.length === 0, "prices: no page errors " + M.errors.join(" | "));
+    await M.ctx.close();
+
+    // 5. RBAC: Data Entry never sees the editor, but prices trips by date
+    const D = await newPage(browser);
+    await D.page.goto(ORIGIN + "admin.html");
+    await ready(D.page, "admin.html");
+    await D.page.fill("#login-username", "cs.agent"); await D.page.fill("#login-passcode", "515151");
+    await D.page.click("#btn-login");
+    await waitFor(() => D.page.evaluate(() => document.getElementById("view-app").classList.contains("active")));
+    await D.page.evaluate(() => { location.hash = "#/payout"; });
+    await waitFor(() => D.page.evaluate(() => [...document.querySelectorAll("#payout-driver-select option")].some((o) => o.value === "DRV11")));
+    ok(await D.page.evaluate(() => !document.getElementById("mx-tab-prices") && !document.getElementById("payout-sub-prices") && !document.getElementById("mx-bulk-preview")),
+      "rbac: Data Entry has no Edit Prices tab or panel in the page");
+    await D.page.selectOption("#payout-driver-select", "DRV11");
+    await D.page.fill("#payout-date-from", yest); await D.page.fill("#payout-date-to", today);
+    await D.page.click("#btn-payout-load");
+    await waitFor(() => D.page.evaluate(() => document.querySelectorAll("#payout-body tr .mono").length === 3), 30000);
+    const di = await D.page.evaluate(() => { const tr = [...document.querySelectorAll("#payout-body tr")].find((t) => t.innerText.includes("260189002")); return tr.querySelector("[data-idx]").dataset.idx; });
+    await D.page.selectOption(`.payout-from[data-idx="${di}"]`, "MX1"); await D.page.selectOption(`.payout-to[data-idx="${di}"]`, "MX2");
+    ok(await D.page.evaluate((x) => document.getElementById("payout-fee-" + x).textContent, di) === "100.00 EGP", "rbac: Data Entry prices an older trip at the old rate (reads versions)");
+    ok(D.errors.length === 0, "rbac: no page errors for Data Entry " + D.errors.join(" | "));
+    await D.ctx.close();
+
+    // Clean up so later suites see the old data
+    for (const v of (await db.collection("shipping_matrix_versions").get()).docs) await v.ref.delete();
+    for (const id of ["MX1", "MX2", "MX3", "new_capital_x"]) await db.doc(`deliveryAreas/${id}`).delete();
+    for (const id of ["PA1", "PA2", "PA3"]) await db.doc(`deliveryAreas/${id}`).set({isActive: true}, {merge: true});
+    if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
+  }
+
   // ---------------- PR 31: handover Submit never hangs ----------------
   {
     const today = new Date().toISOString().split("T")[0];

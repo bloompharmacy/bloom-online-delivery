@@ -174,6 +174,20 @@ service cloud.firestore {
     match /stores/{id}        { allow read: if isApp(); allow write: if isManager(); }
     match /deliveryAreas/{id} { allow read: if isApp(); allow write: if isManager(); }
     match /config/{id}        { allow read: if isApp(); allow write: if isManager(); }
+    // PR 34: dated payout-matrix price versions (⚙️ Edit Prices). Managers create
+    // them and may only mark one undone; nothing is ever deleted. Data Entry reads
+    // them to price trips by date but can never write.
+    match /shipping_matrix_versions/{id} {
+      allow read: if isManager() || isDataEntry();
+      allow create: if isManager()
+                    && request.resource.data.undone == false
+                    && request.resource.data.effective_from is string
+                    && request.resource.data.matrix is map;
+      allow update: if isManager()
+                    && changesOnly(['undone', 'undone_by', 'undone_at'])
+                    && request.resource.data.undone == true;
+      allow delete: if false;
+    }
 
     // ── People (profiles are written only by callables) ──────────────────
     match /users/{userId} {

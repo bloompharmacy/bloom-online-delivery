@@ -228,6 +228,29 @@
     .b-approved { background:var(--success-bg); color:#065f46; }
     .b-rejected { background:var(--error-bg); color:#991b1b; }
 
+    /* Payout Matrix · price editor (managers only) */
+    .mx-subnav { display:flex; gap:6px; margin-bottom:14px; border-bottom:1px solid var(--border); }
+    .mx-subtab { background:transparent; border:none; border-bottom:2.5px solid transparent; padding:9px 14px; font-family:var(--font-head); font-weight:600; font-size:13px; color:var(--muted); cursor:pointer; margin-bottom:-1px; }
+    .mx-subtab.active { color:var(--bloom); border-bottom-color:var(--bloom); }
+    .mx-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px; margin-bottom:14px; }
+    .mx-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-lg, 12px); padding:16px; }
+    .mx-card.danger { border-color:#fecaca; background:#fffafa; }
+    .mx-card h3 { font-family:var(--font-head); font-size:14px; font-weight:700; margin:0 0 4px; }
+    .mx-card .mx-help { font-size:12px; color:var(--muted); margin:0 0 12px; line-height:1.5; }
+    .mx-row { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px; }
+    .mx-row .filter-field { flex:1; min-width:120px; }
+    .mx-row .filter-input { width:100%; }
+    .mx-check { display:flex; align-items:center; gap:8px; font-size:12.5px; margin:4px 0 10px; }
+    .mx-current { font-size:13px; padding:8px 10px; background:var(--surface-2); border-radius:8px; margin-bottom:10px; }
+    .mx-current b { font-size:15px; }
+    .mx-top { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+    .mx-note { font-size:12px; color:#78350f; background:var(--warning-bg); border-radius:8px; padding:8px 10px; margin-top:10px; line-height:1.5; }
+    .mx-table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    .mx-table th, .mx-table td { padding:5px 8px; border-bottom:1px solid var(--border); text-align:left; }
+    .mx-table td.num, .mx-table th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    .mx-up { color:#b45309; font-weight:600; } .mx-down { color:#15803d; font-weight:600; }
+    .mx-hist-undone { opacity:.55; text-decoration:line-through; }
+
     /* Modal */
     .modal-back { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:9000; align-items:center; justify-content:center; padding:16px; }
     .modal-back.show { display:flex; }
@@ -1033,6 +1056,11 @@
       <!-- TAB: PAYOUT MATRIX ======================================== -->
       <div class="tab-panel" id="tab-payout">
         <div class="tab-header"><h2>Shipping Payout Matrix</h2></div>
+        <div class="mx-subnav" id="payout-subnav">
+          <button type="button" class="mx-subtab active" data-sub="trips">🧾 Driver Trips</button>
+          <button type="button" class="mx-subtab" data-sub="prices" id="mx-tab-prices" style="display:none">⚙️ Edit Prices</button>
+        </div>
+        <div id="payout-sub-trips">
         <div class="card" style="margin-bottom:16px;">
           <div class="filter-bar" style="gap:12px;flex-wrap:wrap;align-items:flex-end;">
             <div class="filter-field">
@@ -1081,6 +1109,104 @@
           </table>
         </div></div>
         <div id="payout-total-row" style="display:none;padding:12px 4px;font-weight:700;font-size:14px;text-align:right;"></div>
+        </div><!-- /payout-sub-trips -->
+
+        <!-- ⚙️ Edit Prices — managers only (removed from the page for Data Entry) -->
+        <div id="payout-sub-prices" style="display:none">
+          <div class="mx-card" style="margin-bottom:14px;">
+            <div class="mx-top">
+              <div>
+                <h3>Current prices</h3>
+                <div class="mx-help" id="mx-current-info" style="margin:0">Loading…</div>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" id="mx-undo">↶ Undo Last Change</button>
+            </div>
+            <div class="mx-row" style="margin-top:12px;margin-bottom:0">
+              <div class="filter-field" style="max-width:240px">
+                <label for="mx-effective">Effective date</label>
+                <input type="date" id="mx-effective" class="filter-input">
+              </div>
+              <div style="flex:3;font-size:12px;color:var(--muted);line-height:1.5;min-width:220px">
+                New prices apply to trips dated on or after this day. Trips before it keep the previous prices.
+                <b>Trips already saved are never changed</b> unless you use “Recalculate saved trips” below.
+              </div>
+            </div>
+          </div>
+
+          <div class="mx-grid">
+            <div class="mx-card">
+              <h3>Bulk price adjustment</h3>
+              <p class="mx-help">Change every route at once, e.g. +10% when fuel prices rise. You will see a preview before anything is saved.</p>
+              <div class="mx-row">
+                <div class="filter-field"><label for="mx-bulk-mode">Adjust by</label>
+                  <select id="mx-bulk-mode" class="filter-input"><option value="percent">Percentage (%)</option><option value="fixed">Fixed amount (EGP)</option></select></div>
+                <div class="filter-field"><label for="mx-bulk-value">Value (use − to lower)</label>
+                  <input type="number" id="mx-bulk-value" class="filter-input" step="0.5" placeholder="e.g. 10"></div>
+                <div class="filter-field"><label for="mx-bulk-round">Rounding</label>
+                  <select id="mx-bulk-round" class="filter-input"><option value="1">Nearest 1 EGP</option><option value="5">Nearest 5 EGP</option><option value="0.01">No rounding</option></select></div>
+              </div>
+              <label class="mx-check"><input type="checkbox" id="mx-bulk-self" checked> Also adjust same-area fees</label>
+              <button type="button" class="btn btn-primary btn-sm" id="mx-bulk-preview">Preview changes…</button>
+            </div>
+
+            <div class="mx-card">
+              <h3>Edit one route</h3>
+              <p class="mx-help">Pick From and To to see the current price, then enter the new one. Same area on both sides edits the same-area fee.</p>
+              <div class="mx-row">
+                <div class="filter-field" style="flex-basis:100%"><label for="mx-route-search">Quick search</label>
+                  <input type="text" id="mx-route-search" class="filter-input" placeholder="Type to filter areas…" autocomplete="off"></div>
+              </div>
+              <div class="mx-row">
+                <div class="filter-field"><label for="mx-route-from">From area</label><select id="mx-route-from" class="filter-input"></select></div>
+                <div class="filter-field"><label for="mx-route-to">To area</label><select id="mx-route-to" class="filter-input"></select></div>
+              </div>
+              <div class="mx-current" id="mx-route-current">Select a route</div>
+              <div class="mx-row">
+                <div class="filter-field"><label for="mx-route-new">New price (EGP)</label>
+                  <input type="number" id="mx-route-new" class="filter-input" min="0" step="0.5"></div>
+                <button type="button" class="btn btn-primary btn-sm" id="mx-route-save">Save price</button>
+              </div>
+              <label class="mx-check"><input type="checkbox" id="mx-route-both"> Also set the reverse route (To → From)</label>
+            </div>
+
+            <div class="mx-card">
+              <h3>Add delivery area</h3>
+              <p class="mx-help">Creates the area and fills its prices to and from every existing area, so no route is left without a price.</p>
+              <div class="mx-row">
+                <div class="filter-field"><label for="mx-area-name">Area name</label>
+                  <input type="text" id="mx-area-name" class="filter-input" maxlength="60" placeholder="e.g. New Cairo East"></div>
+                <div class="filter-field"><label for="mx-area-id">Area ID</label>
+                  <input type="text" id="mx-area-id" class="filter-input" maxlength="60" placeholder="auto"></div>
+              </div>
+              <div class="mx-row">
+                <div class="filter-field"><label for="mx-area-self">Same-area fee (EGP)</label>
+                  <input type="number" id="mx-area-self" class="filter-input" min="0" step="0.5"></div>
+                <div class="filter-field"><label for="mx-area-default">Price to/from other areas</label>
+                  <input type="number" id="mx-area-default" class="filter-input" min="0" step="0.5"></div>
+              </div>
+              <div class="mx-row">
+                <div class="filter-field"><label for="mx-area-copy">Or copy prices from</label>
+                  <select id="mx-area-copy" class="filter-input"></select></div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="mx-area-add">Preview new area…</button>
+            </div>
+
+            <div class="mx-card danger">
+              <h3>Recalculate saved trips</h3>
+              <p class="mx-help">Only if you <b>intentionally</b> want trips that were already saved to use the prices in effect on their dates. This changes recorded driver pay. You will see every change first.</p>
+              <div class="mx-row">
+                <div class="filter-field"><label for="mx-rc-from">Trips from</label><input type="date" id="mx-rc-from" class="filter-input"></div>
+                <div class="filter-field"><label for="mx-rc-to">Trips to</label><input type="date" id="mx-rc-to" class="filter-input"></div>
+              </div>
+              <button type="button" class="btn btn-danger btn-sm" id="mx-rc-preview">Preview recalculation…</button>
+            </div>
+          </div>
+
+          <div class="mx-card">
+            <h3>Price history</h3>
+            <div id="mx-history" class="mx-help" style="margin:0">—</div>
+          </div>
+        </div><!-- /payout-sub-prices -->
       </div>
 
     </div>
@@ -1088,6 +1214,13 @@
 </div>
 
 <!-- MODALS -->
+<div class="modal-back" id="modal-mx-confirm">
+  <div class="modal" style="max-width:620px">
+    <div class="modal-head"><div class="modal-title" id="mx-confirm-title">Confirm</div><button class="modal-close" data-close="modal-mx-confirm">&times;</button></div>
+    <div class="modal-body" id="mx-confirm-body"></div>
+    <div class="modal-foot"><button class="btn btn-outline btn-sm" id="mx-confirm-cancel" data-close="modal-mx-confirm">Cancel</button><button class="btn btn-primary btn-sm" id="mx-confirm-ok">Confirm</button></div>
+  </div>
+</div>
 <div class="modal-back" id="modal-order">
   <div class="modal">
     <div class="modal-head"><div class="modal-title">Order Details</div><button class="modal-close" data-close="modal-order">&times;</button></div>
@@ -5720,6 +5853,479 @@ const PAYOUT_ROUTES = [
   'Madinaty / El Shorouk', 'Mohandseen'
 ];
 
+/* ===================== Payout Matrix · ⚙️ Edit Prices (managers only) =====================
+ * Managers (super_admin / store_admin) only. Data Entry never gets this panel
+ * (it is removed from the page) and firestore.rules deny their writes to
+ * /config, /deliveryAreas and /shipping_matrix_versions.
+ *
+ * Every save writes ONE batch:
+ *   - a new /shipping_matrix_versions doc (full snapshot + effective_from)
+ *   - /config/shippingMatrix  (live mirror of the newest version, same wrapper field)
+ *   - /deliveryAreas selfFee changes (and a new area doc for "Add area")
+ * The first save also stores a baseline version (effective 2000-01-01) holding
+ * the prices as they were, so trips dated before the effective date keep them.
+ * Saved trips in /agent_payout are NEVER touched, except by the explicit
+ * "Recalculate saved trips" action. Every action is written to the audit log. */
+const MX_BASELINE_DATE = '2000-01-01';
+let _mxPendingOk = null;   // confirm-modal callback
+
+function isMatrixManager() { return !!session && ['super_admin', 'store_admin'].includes(session.role); }
+
+function mxClone(o) { return JSON.parse(JSON.stringify(o || {})); }
+function mxRound(x, step) {
+  const st = parseFloat(step) || 1;
+  const r = Math.round(x / st) * st;
+  return Math.max(0, Math.round(r * 100) / 100);
+}
+function mxMoney(n) { return (Math.round((parseFloat(n) || 0) * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' EGP'; }
+function mxAreaName(id) { const a = _payoutAllAreas.find(x => x.areaId === id); return a ? a.name : id; }
+function mxNewestVersion() {   // newest by creation (the one Undo reverts)
+  return _payoutAllVersions.find(v => !v.undone) || null;
+}
+/** Prices being edited = the newest version (or the live data before any version). */
+function mxCurrentPrices() {
+  const v = mxNewestVersion();
+  if (v) return { matrix: mxClone(v.matrix), selfFees: mxClone(v.selfFees || {}), version: v };
+  const selfFees = {};
+  _payoutAllAreas.forEach(a => { selfFees[a.areaId] = a.selfFee; });
+  const matrix = {};
+  for (const [f, row] of Object.entries(_payoutMatrix || {})) {
+    if (!row || typeof row !== 'object') continue;
+    matrix[f] = {};
+    for (const [t, p] of Object.entries(row)) { const n = parseFloat(p); if (!isNaN(n)) matrix[f][t] = n; }
+  }
+  return { matrix, selfFees, version: null };
+}
+
+function mxOpenConfirm(title, html, okLabel, onOk, opts = {}) {
+  $('#mx-confirm-title').textContent = title;
+  $('#mx-confirm-body').innerHTML = html;
+  const ok = $('#mx-confirm-ok');
+  ok.textContent = okLabel;
+  ok.className = 'btn btn-sm ' + (opts.danger ? 'btn-danger' : 'btn-primary');
+  ok.disabled = !!opts.requireCheck;
+  const chk = $('#mx-confirm-check');
+  if (chk) chk.addEventListener('change', () => { ok.disabled = !chk.checked; });
+  _mxPendingOk = onOk;
+  openModal('modal-mx-confirm');
+}
+
+async function initMatrixEditor() {
+  const tabBtn = $('#mx-tab-prices'), panel = $('#payout-sub-prices');
+  if (!isMatrixManager()) {
+    // Data Entry (and anyone else): the editor does not exist on the page.
+    if (panel) panel.remove();
+    if (tabBtn) tabBtn.remove();
+    return;
+  }
+  if (!tabBtn || tabBtn.dataset.wired) return;
+  tabBtn.dataset.wired = '1';
+  tabBtn.style.display = '';
+  $('#payout-subnav').addEventListener('click', (e) => {
+    const b = e.target.closest('.mx-subtab'); if (!b) return;
+    document.querySelectorAll('#payout-subnav .mx-subtab').forEach(x => x.classList.toggle('active', x === b));
+    const prices = b.dataset.sub === 'prices';
+    $('#payout-sub-trips').style.display = prices ? 'none' : '';
+    $('#payout-sub-prices').style.display = prices ? '' : 'none';
+    if (prices) mxRefresh();
+  });
+  $('#mx-effective').value = localDateStr();
+  $('#mx-undo').addEventListener('click', mxUndoPreview);
+  $('#mx-bulk-preview').addEventListener('click', mxBulkPreview);
+  $('#mx-route-from').addEventListener('change', mxShowRoute);
+  $('#mx-route-to').addEventListener('change', mxShowRoute);
+  $('#mx-route-search').addEventListener('input', mxFillRouteSelects);
+  $('#mx-route-save').addEventListener('click', mxRoutePreview);
+  $('#mx-area-name').addEventListener('input', () => {
+    const idEl = $('#mx-area-id');
+    if (!idEl.dataset.touched) idEl.value = mxSlug($('#mx-area-name').value);
+  });
+  $('#mx-area-id').addEventListener('input', () => { $('#mx-area-id').dataset.touched = '1'; });
+  $('#mx-area-add').addEventListener('click', mxAreaPreview);
+  $('#mx-rc-preview').addEventListener('click', mxRecalcPreview);
+  $('#mx-confirm-ok').addEventListener('click', async () => {
+    const fn = _mxPendingOk; _mxPendingOk = null;
+    closeModal('modal-mx-confirm');
+    if (fn) await fn();
+  });
+  const now = new Date();
+  $('#mx-rc-from').value = localDateStr(new Date(now.getFullYear(), now.getMonth(), 1));
+  $('#mx-rc-to').value = localDateStr();
+}
+
+async function mxRefresh() {
+  try { await loadPayoutPricing(); } catch (e) { showToast('Could not load prices: ' + e.message, 'error'); return; }
+  const v = mxNewestVersion();
+  const cur = mxCurrentPrices();
+  const routes = Object.values(cur.matrix).reduce((n, r) => n + Object.keys(r).length, 0);
+  $('#mx-current-info').innerHTML = _payoutAreas.length + ' active areas · ' + routes + ' routes. ' + (v
+    ? 'Latest change: <b>' + escapeHtml(v.summary || v.kind) + '</b>, effective ' + escapeHtml(v.effective_from) +
+      ' (by ' + escapeHtml(v.created_by || '—') + ').'
+    : 'No edits yet — these are the original prices.');
+  $('#mx-undo').disabled = !(v && v.kind !== 'baseline');
+  mxFillRouteSelects();
+  const copy = $('#mx-area-copy');
+  copy.innerHTML = '<option value="">— Use the price above —</option>' +
+    _payoutAreas.map(a => '<option value="' + escapeHtml(a.areaId) + '">' + escapeHtml(a.name) + '</option>').join('');
+  $('#mx-history').innerHTML = _payoutAllVersions.length
+    ? '<table class="mx-table"><thead><tr><th>Effective</th><th>Change</th><th>By</th><th>Saved</th></tr></thead><tbody>' +
+      _payoutAllVersions.slice(0, 15).map(x => '<tr class="' + (x.undone ? 'mx-hist-undone' : '') + '">' +
+        '<td>' + escapeHtml(x.effective_from) + '</td><td>' + escapeHtml(x.summary || x.kind) + (x.undone ? ' (undone)' : '') + '</td>' +
+        '<td>' + escapeHtml(x.created_by || '—') + '</td><td>' + (x.created_ms ? escapeHtml(new Date(x.created_ms).toLocaleString('en-GB')) : '—') + '</td></tr>').join('') +
+      '</tbody></table>'
+    : 'No price changes recorded yet.';
+}
+
+function mxFillRouteSelects() {
+  const q = ($('#mx-route-search').value || '').trim().toLowerCase();
+  const list = _payoutAreas.filter(a => !q || a.name.toLowerCase().includes(q) || a.areaId.toLowerCase().includes(q));
+  ['#mx-route-from', '#mx-route-to'].forEach(sel => {
+    const el = $(sel), keep = el.value;
+    el.innerHTML = '<option value="">— Area —</option>' +
+      list.map(a => '<option value="' + escapeHtml(a.areaId) + '">' + escapeHtml(a.name) + '</option>').join('');
+    if (keep && list.some(a => a.areaId === keep)) el.value = keep;
+    else if (list.length === 1) el.value = list[0].areaId;
+  });
+  mxShowRoute();
+}
+
+function mxRoutePrice(cur, from, to) {
+  if (!from || !to) return null;
+  const p = from === to ? cur.selfFees[from] : (cur.matrix[from] || {})[to];
+  const n = parseFloat(p);
+  return isNaN(n) ? null : n;
+}
+function mxShowRoute() {
+  const from = $('#mx-route-from').value, to = $('#mx-route-to').value;
+  const box = $('#mx-route-current');
+  if (!from || !to) { box.textContent = 'Select a route'; return; }
+  const cur = mxCurrentPrices();
+  const p = mxRoutePrice(cur, from, to);
+  box.innerHTML = escapeHtml(mxAreaName(from)) + ' → ' + escapeHtml(mxAreaName(to)) +
+    (from === to ? ' (same-area fee)' : '') + ': <b id="mx-route-price">' + (p == null ? 'no price' : mxMoney(p)) + '</b>';
+  box.dataset.price = p == null ? '' : String(p);
+}
+
+function mxEffective() {
+  const eff = ($('#mx-effective').value || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(eff)) { showToast('Choose an effective date', 'warning'); return null; }
+  const newest = _payoutVersions.length ? _payoutVersions[_payoutVersions.length - 1] : null;
+  if (newest && newest.kind !== 'baseline' && eff < newest.effective_from) {
+    showToast('Effective date must be on or after ' + newest.effective_from + ' (the latest price change).', 'warning', 6000);
+    return null;
+  }
+  return eff;
+}
+
+/** Write a new price version + live mirror (+ area docs) in one batch, then audit. */
+async function mxCommit(kind, summary, next, extra = {}) {
+  const eff = mxEffective(); if (!eff) return false;
+  const before = mxCurrentPrices();
+  showLoader('Saving prices...');
+  try {
+    const batch = writeBatch(db);
+    const nowMs = Date.now();
+    if (!_payoutAllVersions.some(v => !v.undone)) {
+      // First edit ever: keep today's prices as the baseline for older trips.
+      batch.set(doc(collection(db, MATRIX_VERSIONS)), {
+        effective_from: MX_BASELINE_DATE, matrix: before.matrix, selfFees: before.selfFees,
+        kind: 'baseline', summary: 'Original prices (before the first edit)',
+        created_by: session.username || 'unknown', created_role: session.role,
+        created_at: serverTimestamp(), created_ms: nowMs - 1, undone: false
+      });
+    }
+    const vRef = doc(collection(db, MATRIX_VERSIONS));
+    batch.set(vRef, Object.assign({
+      effective_from: eff, matrix: next.matrix, selfFees: next.selfFees,
+      kind, summary, created_by: session.username || 'unknown', created_role: session.role,
+      created_at: serverTimestamp(), created_ms: nowMs, undone: false,
+      prev_version_id: before.version ? before.version.id : null
+    }, extra.versionFields || {}));
+    mxWriteLive(batch, next, { version_id: vRef.id });
+    mxWriteSelfFees(batch, before.selfFees, next.selfFees);
+    if (extra.areaDoc) batch.set(doc(db, 'deliveryAreas', extra.areaDoc.areaId), extra.areaDoc);
+    await batch.commit();
+    await logAudit('matrix_' + kind, MATRIX_VERSIONS, vRef.id,
+      Object.assign({ effective_from: eff, summary }, extra.audit || {}));
+    hideLoader();
+    showToast(summary + ' — saved (effective ' + eff + ')', 'success', 4000);
+    await mxRefresh();
+    if (_payoutRows.length) renderPayoutTable();   // unsaved trips pick up the new prices for their dates
+    return true;
+  } catch (e) {
+    hideLoader();
+    console.error('[matrix] save failed', e);
+    showToast('Save failed: ' + (e && e.message || e), 'error', 6000);
+    return false;
+  }
+}
+
+/** Live mirror: keep the document's existing wrapper field and other fields. */
+function mxWriteLive(batch, next, meta) {
+  const raw = _payoutMatrixRaw || {};
+  let out;
+  if (_payoutMatrixWrap) {
+    out = Object.assign({}, raw, { [_payoutMatrixWrap]: next.matrix });
+  } else {
+    out = {};
+    for (const [k, v] of Object.entries(raw)) if (!_mxIsRow(v)) out[k] = v;   // keep non-matrix fields
+    Object.assign(out, next.matrix);
+  }
+  out.updated_at = serverTimestamp();
+  out.updated_by = session.username || 'unknown';
+  out.version_id = meta.version_id || null;
+  batch.set(doc(db, 'config', 'shippingMatrix'), out);
+}
+function mxWriteSelfFees(batch, oldSelf, newSelf) {
+  for (const [areaId, fee] of Object.entries(newSelf)) {
+    const a = _payoutAllAreas.find(x => x.areaId === areaId);
+    if (!a) continue;   // a brand-new area is written by the caller
+    if ((parseFloat(oldSelf[areaId]) || 0) !== (parseFloat(fee) || 0) || a.selfFee !== (parseFloat(fee) || 0)) {
+      batch.update(doc(db, 'deliveryAreas', a.id), { selfFee: parseFloat(fee) || 0 });
+    }
+  }
+}
+
+function mxChangeTable(rows, limitN = 12) {
+  if (!rows.length) return '<p class="mx-help">Nothing changes.</p>';
+  return '<table class="mx-table"><thead><tr><th>Route</th><th class="num">Now</th><th class="num">New</th></tr></thead><tbody>' +
+    rows.slice(0, limitN).map(r => '<tr><td>' + escapeHtml(r.label) + '</td><td class="num">' + mxMoney(r.old) + '</td>' +
+      '<td class="num ' + (r.new > r.old ? 'mx-up' : r.new < r.old ? 'mx-down' : '') + '">' + mxMoney(r.new) + '</td></tr>').join('') +
+    '</tbody></table>' + (rows.length > limitN ? '<p class="mx-help" style="margin-top:6px">…and ' + (rows.length - limitN) + ' more.</p>' : '');
+}
+
+/* ── 1. Bulk adjustment ── */
+function mxBulkPreview() {
+  const mode = $('#mx-bulk-mode').value;
+  const val = parseFloat($('#mx-bulk-value').value);
+  const step = $('#mx-bulk-round').value;
+  const inclSelf = $('#mx-bulk-self').checked;
+  if (isNaN(val) || val === 0) { showToast('Enter a percentage or amount (not 0)', 'warning'); return; }
+  if (mode === 'percent' && val <= -100) { showToast('A percentage below −100% is not allowed', 'warning'); return; }
+  if (!mxEffective()) return;
+  const cur = mxCurrentPrices();
+  const adj = (p) => mxRound(mode === 'percent' ? p * (1 + val / 100) : p + val, step);
+  const next = { matrix: {}, selfFees: Object.assign({}, cur.selfFees) };
+  const changes = [];
+  for (const [f, row] of Object.entries(cur.matrix)) {
+    next.matrix[f] = {};
+    for (const [t, p] of Object.entries(row)) {
+      const n = f === t ? p : adj(p);   // the diagonal comes from same-area fees
+      next.matrix[f][t] = n;
+      if (n !== p) changes.push({ label: mxAreaName(f) + ' → ' + mxAreaName(t), old: p, new: n });
+    }
+  }
+  if (inclSelf) {
+    for (const [a, p] of Object.entries(cur.selfFees)) {
+      if (!_payoutAreas.some(x => x.areaId === a)) continue;   // active areas only
+      const old = parseFloat(p) || 0; if (!(old > 0)) continue;
+      const n = adj(old); next.selfFees[a] = n;
+      if (n !== old) changes.push({ label: mxAreaName(a) + ' (same area)', old, new: n });
+    }
+  }
+  const label = (val > 0 ? '+' : '') + val + (mode === 'percent' ? '%' : ' EGP');
+  const oldSum = changes.reduce((s, r) => s + r.old, 0), newSum = changes.reduce((s, r) => s + r.new, 0);
+  mxOpenConfirm('Preview: ' + label + ' on all prices',
+    '<p style="margin:0 0 10px"><b>' + changes.length + '</b> prices change' + (inclSelf ? ' (routes + same-area fees)' : ' (routes only)') +
+    '. Effective <b>' + escapeHtml($('#mx-effective').value) + '</b>. Sum of changed prices: ' + mxMoney(oldSum) + ' → <b>' + mxMoney(newSum) + '</b>.</p>' +
+    mxChangeTable(changes) +
+    '<div class="mx-note">Trips already saved keep their saved fee. You can undo this with “Undo Last Change”.</div>',
+    'Apply ' + label, () => mxCommit('bulk', 'Bulk ' + label + (inclSelf ? ' (incl. same-area)' : ''), next,
+      { audit: { mode, value: val, rounding: step, include_same_area: inclSelf, changed: changes.length } }));
+}
+
+/* ── 2. Single route ── */
+function mxRoutePreview() {
+  const from = $('#mx-route-from').value, to = $('#mx-route-to').value;
+  const nv = parseFloat($('#mx-route-new').value);
+  const both = $('#mx-route-both').checked && from !== to;
+  if (!from || !to) { showToast('Choose From and To areas', 'warning'); return; }
+  if (isNaN(nv) || nv < 0 || (from === to && nv === 0)) { showToast('Enter a valid new price', 'warning'); return; }
+  if (!mxEffective()) return;
+  const cur = mxCurrentPrices();
+  const next = { matrix: mxClone(cur.matrix), selfFees: Object.assign({}, cur.selfFees) };
+  const changes = [];
+  const setOne = (f, t) => {
+    const old = mxRoutePrice(cur, f, t);
+    if (f === t) next.selfFees[f] = nv; else { next.matrix[f] = next.matrix[f] || {}; next.matrix[f][t] = nv; }
+    changes.push({ label: mxAreaName(f) + ' → ' + mxAreaName(t) + (f === t ? ' (same area)' : ''), old: old == null ? 0 : old, new: nv });
+  };
+  setOne(from, to);
+  if (both) setOne(to, from);
+  const summary = 'Route ' + mxAreaName(from) + ' → ' + mxAreaName(to) + (both ? ' (both ways)' : '') + ' = ' + nv + ' EGP';
+  mxOpenConfirm('Save route price', mxChangeTable(changes) +
+    '<p class="mx-help" style="margin-top:10px">Effective <b>' + escapeHtml($('#mx-effective').value) + '</b>.</p>',
+    'Save price', async () => {
+      const ok = await mxCommit('route', summary, next, { audit: { from, to, both, new_price: nv, old: changes.map(c => c.old) } });
+      if (ok) { $('#mx-route-new').value = ''; mxShowRoute(); }
+    });
+}
+
+/* ── 3. Add area ── */
+function mxSlug(name) {
+  return String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+}
+function mxAreaPreview() {
+  const name = ($('#mx-area-name').value || '').trim();
+  const id = ($('#mx-area-id').value || '').trim() || mxSlug(name);
+  const self = parseFloat($('#mx-area-self').value);
+  const def = parseFloat($('#mx-area-default').value);
+  const copyFrom = $('#mx-area-copy').value;
+  if (!name) { showToast('Enter the area name', 'warning'); return; }
+  if (!/^[A-Za-z0-9_-]{2,60}$/.test(id)) { showToast('Area ID: 2–60 letters, digits, _ or -', 'warning'); return; }
+  if (_payoutAllAreas.some(a => a.areaId === id || a.id === id || a.name.toLowerCase() === name.toLowerCase())) {
+    showToast('An area with this name or ID already exists', 'warning'); return;
+  }
+  if (isNaN(self) || self <= 0) { showToast('Enter the same-area fee (more than 0)', 'warning'); return; }
+  if (!copyFrom && (isNaN(def) || def <= 0)) { showToast('Enter the price to/from other areas, or pick an area to copy', 'warning'); return; }
+  if (!mxEffective()) return;
+  const cur = mxCurrentPrices();
+  const next = { matrix: mxClone(cur.matrix), selfFees: Object.assign({}, cur.selfFees, { [id]: self }) };
+  next.matrix[id] = {};
+  let filled = 0;
+  _payoutAreas.forEach(a => {
+    const out = copyFrom ? mxRoutePrice(cur, copyFrom, a.areaId === copyFrom ? copyFrom : a.areaId) : null;
+    const inn = copyFrom ? mxRoutePrice(cur, a.areaId === copyFrom ? copyFrom : a.areaId, copyFrom) : null;
+    const pOut = out != null && !isNaN(out) && out > 0 ? out : (isNaN(def) ? null : def);
+    const pIn  = inn != null && !isNaN(inn) && inn > 0 ? inn : (isNaN(def) ? null : def);
+    if (pOut == null || pIn == null) return;
+    next.matrix[id][a.areaId] = pOut;
+    next.matrix[a.areaId] = next.matrix[a.areaId] || {};
+    next.matrix[a.areaId][id] = pIn;
+    filled++;
+  });
+  if (filled < _payoutAreas.length) {
+    showToast('Some routes would have no price — enter a default price as well', 'warning', 6000); return;
+  }
+  const maxSort = _payoutAllAreas.reduce((m, a) => Math.max(m, a.sortOrder < 999 ? a.sortOrder : 0), 0);
+  const areaDoc = { areaId: id, name, selfFee: self, isActive: true, sortOrder: maxSort + 1, cluster: '',
+    created_by: session.username || 'unknown', created_at: serverTimestamp() };
+  const sample = _payoutAreas.slice(0, 8).map(a => ({ label: name + ' → ' + a.name, old: 0, new: next.matrix[id][a.areaId] }));
+  mxOpenConfirm('Add area “' + escapeHtml(name) + '”',
+    '<p style="margin:0 0 10px">ID <b>' + escapeHtml(id) + '</b>, same-area fee <b>' + mxMoney(self) + '</b>, priced to and from all <b>' +
+    filled + '</b> existing areas' + (copyFrom ? ' (copied from ' + escapeHtml(mxAreaName(copyFrom)) + ')' : '') + '.</p>' +
+    mxChangeTable(sample, 8) +
+    '<p class="mx-help" style="margin-top:10px">Effective <b>' + escapeHtml($('#mx-effective').value) + '</b>.</p>',
+    'Add area', async () => {
+      const ok = await mxCommit('add_area', 'Added area ' + name, next,
+        { areaDoc, versionFields: { added_area: id }, audit: { area_id: id, name, self_fee: self, default_price: isNaN(def) ? null : def, copied_from: copyFrom || null } });
+      if (ok) ['#mx-area-name', '#mx-area-id', '#mx-area-self', '#mx-area-default'].forEach(s => { $(s).value = ''; });
+      if (ok) delete $('#mx-area-id').dataset.touched;
+    });
+}
+
+/* ── Undo last change ── */
+function mxUndoPreview() {
+  const last = mxNewestVersion();
+  if (!last || last.kind === 'baseline') { showToast('Nothing to undo', 'info'); return; }
+  const prev = _payoutAllVersions.find(v => !v.undone && v.id !== last.id && (v.created_ms || 0) <= (last.created_ms || 0));
+  if (!prev) { showToast('No earlier prices to go back to', 'warning'); return; }
+  const changes = [];
+  for (const [f, row] of Object.entries(last.matrix || {})) for (const [t, p] of Object.entries(row)) {
+    const o = ((prev.matrix || {})[f] || {})[t];
+    if (o !== p) changes.push({ label: mxAreaName(f) + ' → ' + mxAreaName(t), old: p, new: o == null ? 0 : o });
+  }
+  for (const [a, p] of Object.entries(last.selfFees || {})) {
+    const o = (prev.selfFees || {})[a];
+    if (o !== p) changes.push({ label: mxAreaName(a) + ' (same area)', old: p, new: o == null ? 0 : o });
+  }
+  mxOpenConfirm('Undo: ' + escapeHtml(last.summary || last.kind),
+    '<p style="margin:0 0 10px">Goes back to the prices before this change (effective ' + escapeHtml(last.effective_from) + ').' +
+    (last.added_area ? ' The new area <b>' + escapeHtml(mxAreaName(last.added_area)) + '</b> is deactivated.' : '') + '</p>' +
+    mxChangeTable(changes.filter(c => !last.added_area || !c.label.includes(mxAreaName(last.added_area)))) +
+    '<div class="mx-note">Saved trips are not changed.</div>',
+    'Undo change', () => mxUndo(last, prev), { danger: true });
+}
+async function mxUndo(last, prev) {
+  showLoader('Undoing...');
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, MATRIX_VERSIONS, last.id), {
+      undone: true, undone_by: session.username || 'unknown', undone_at: serverTimestamp() });
+    mxWriteLive(batch, { matrix: prev.matrix || {} }, { version_id: prev.id });
+    mxWriteSelfFees(batch, last.selfFees || {}, prev.selfFees || {});
+    if (last.added_area) {
+      const a = _payoutAllAreas.find(x => x.areaId === last.added_area);
+      if (a) batch.update(doc(db, 'deliveryAreas', a.id), { isActive: false });
+    }
+    await batch.commit();
+    await logAudit('matrix_undo', MATRIX_VERSIONS, last.id,
+      { undone_summary: last.summary, effective_from: last.effective_from, restored_version: prev.id, deactivated_area: last.added_area || null });
+    hideLoader();
+    showToast('Undone — previous prices restored', 'success', 4000);
+    await mxRefresh();
+    if (_payoutRows.length) renderPayoutTable();
+  } catch (e) {
+    hideLoader();
+    console.error('[matrix] undo failed', e);
+    showToast('Undo failed: ' + (e && e.message || e), 'error', 6000);
+  }
+}
+
+/* ── Recalculate saved trips (explicit, managers only) ── */
+async function mxRecalcPreview() {
+  const from = $('#mx-rc-from').value, to = $('#mx-rc-to').value;
+  if (!from || !to || from > to) { showToast('Choose a valid date range', 'warning'); return; }
+  showLoader('Checking saved trips...');
+  try {
+    await loadPayoutPricing();
+    const snap = await getDocs(query(collection(db, 'agent_payout'), where('date', '>=', from), where('date', '<=', to)));
+    const changes = [], skipped = [];
+    snap.docs.forEach(d => {
+      const t = d.data();
+      const nb = payoutPriceFor(t.from_zone, t.to_zone, t.date);
+      if (nb == null) { skipped.push(d.id); return; }
+      const ob = parseFloat(t.base_fee) || 0;
+      if (nb === ob) return;
+      const extra = parseFloat(t.extra_fees) || 0;
+      changes.push({ id: d.id, t, ob, nb, extra, label: (t.order_id || '') + ' · ' + (t.agent_id || '') + ' · ' + (t.date || ''),
+        old: ob + extra, new: nb + extra });
+    });
+    hideLoader();
+    if (!changes.length) {
+      showToast(snap.size + ' saved trip(s) checked — all already match the prices for their dates' +
+        (skipped.length ? ' (' + skipped.length + ' without a price)' : ''), 'info', 5000);
+      return;
+    }
+    const oldSum = changes.reduce((s, c) => s + c.old, 0), newSum = changes.reduce((s, c) => s + c.new, 0);
+    mxOpenConfirm('Recalculate ' + changes.length + ' saved trip(s)?',
+      '<div class="mx-note" style="margin:0 0 10px">⚠️ This <b>changes recorded driver pay</b> for trips dated ' + escapeHtml(from) + ' to ' + escapeHtml(to) +
+      '. Each trip gets the price in effect on its own date (extra fees kept).</div>' +
+      '<p style="margin:0 0 10px">' + snap.size + ' trips checked, <b>' + changes.length + '</b> change: ' + mxMoney(oldSum) + ' → <b>' + mxMoney(newSum) + '</b>' +
+      (skipped.length ? '. ' + skipped.length + ' trip(s) have no matching price and are left as they are.' : '.') + '</p>' +
+      mxChangeTable(changes, 15) +
+      '<label class="mx-check" style="margin-top:12px"><input type="checkbox" id="mx-confirm-check"> I understand saved driver pay will change</label>',
+      'Recalculate ' + changes.length + ' trip(s)', () => mxRecalcApply(changes, from, to), { danger: true, requireCheck: true });
+  } catch (e) {
+    hideLoader();
+    console.error('[matrix] recalc preview failed', e);
+    showToast('Could not load saved trips: ' + (e && e.message || e), 'error', 6000);
+  }
+}
+async function mxRecalcApply(changes, from, to) {
+  showLoader('Recalculating ' + changes.length + ' trip(s)...');
+  try {
+    for (let i = 0; i < changes.length; i += 400) {
+      const batch = writeBatch(db);
+      changes.slice(i, i + 400).forEach(c => batch.update(doc(db, 'agent_payout', c.id), {
+        base_fee: c.nb, shipping_fee: Math.round((c.nb + c.extra) * 100) / 100,
+        base_fee_before_recalc: c.ob, recalculated_at: serverTimestamp(), recalculated_by: session.username || 'unknown'
+      }));
+      await batch.commit();
+    }
+    const oldSum = changes.reduce((s, c) => s + c.old, 0), newSum = changes.reduce((s, c) => s + c.new, 0);
+    await logAudit('payout_recalculate', 'agent_payout', from + '..' + to,
+      { from, to, trips: changes.length, total_before: oldSum, total_after: newSum, ids: changes.slice(0, 50).map(c => c.id) });
+    hideLoader();
+    showToast(changes.length + ' saved trip(s) recalculated', 'success', 4000);
+    if (_payoutRows.length && _payoutDriverId) loadPayoutOrders();
+  } catch (e) {
+    hideLoader();
+    console.error('[matrix] recalc failed', e);
+    showToast('Recalculation failed: ' + (e && e.message || e), 'error', 6000);
+  }
+}
+
 function initPayoutMatrix() {
   // Populate driver dropdown from already-loaded agents ref data
   const sel = $('#payout-driver-select');
@@ -5762,6 +6368,7 @@ function initPayoutMatrix() {
     $('#btn-payout-save-all').dataset.wired = '1';
     $('#btn-payout-save-all').addEventListener('click', savePayoutAllPending);
   }
+  initMatrixEditor();   // ⚙️ Edit Prices — managers only (removed for Data Entry)
 }
 
 /** Update the "Save All Changes" button label + visibility based on how many
@@ -5778,6 +6385,138 @@ function refreshSaveAllButton() {
     btn.style.display = '';
     btn.textContent = '💾 Save All Changes (' + eligible + ')';
   }
+}
+
+
+/* ── Payout pricing sources ─────────────────────────────────────────────────
+ *   /deliveryAreas/{areaId}            area metadata + selfFee (same-area fee)
+ *   /config/shippingMatrix             live from→to matrix (mirror of the newest version)
+ *   /shipping_matrix_versions/{id}     PR 34: dated full snapshots
+ *        { effective_from 'YYYY-MM-DD', matrix {from:{to:n}}, selfFees {area:n},
+ *          kind, summary, created_by, created_ms, undone }
+ * A trip is priced with the newest non-undone version whose effective_from is on
+ * or before the trip's date. With no versions yet (before the first edit) the
+ * live matrix + selfFee are used, exactly as before. Saved trips keep their
+ * stored base_fee / shipping_fee; nothing here rewrites /agent_payout. */
+const MATRIX_VERSIONS = 'shipping_matrix_versions';
+const MATRIX_WRAPPERS = ['matrix', 'fees', 'prices', 'rates', 'shippingMatrix', ''];   // '' = top level
+let _payoutAllAreas  = [];   // every /deliveryAreas doc, inactive included
+let _payoutVersions  = [];   // non-undone versions, oldest → newest by (effective_from, created_ms)
+let _payoutAllVersions = []; // every version incl. undone, newest created first (history list)
+let _payoutMatrixRaw = null; // raw /config/shippingMatrix doc
+let _payoutMatrixWrap = 'matrix';
+
+function _mxIsRow(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && v.constructor === Object &&
+    Object.values(v).every(x => x !== null && x !== '' && !isNaN(parseFloat(x)));
+}
+function _mxExtract(raw) {
+  if (!raw) return { matrix: {}, wrap: 'matrix' };
+  for (const w of MATRIX_WRAPPERS) {
+    const cand = w ? raw[w] : raw;
+    if (!cand || typeof cand !== 'object' || Array.isArray(cand)) continue;
+    const keys = Object.keys(cand);
+    if (!keys.length) continue;
+    const sampleVal = cand[keys[0]];
+    if (sampleVal && typeof sampleVal === 'object' && !Array.isArray(sampleVal)) {
+      if (!w) {   // top level: keep only per-from rows, never timestamps / metadata
+        const m = {}; for (const [k, v] of Object.entries(cand)) if (_mxIsRow(v)) m[k] = v;
+        return { matrix: m, wrap: '' };
+      }
+      return { matrix: cand, wrap: w };
+    }
+  }
+  return { matrix: {}, wrap: 'matrix' };
+}
+
+async function loadPayoutPricing() {
+  const areasSnap = await getDocs(collection(db, 'deliveryAreas'));
+  if (areasSnap.empty) console.warn('[payout] /deliveryAreas collection is empty');
+  _payoutAllAreas = areasSnap.docs.map(d => {
+    const data = d.data();
+    return {
+      id:        d.id,
+      areaId:    data.areaId    || d.id,
+      name:      data.name      || data.areaId || d.id,
+      cluster:   data.cluster   || '',
+      sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 999,
+      isActive:  data.isActive !== false,                 // default true
+      selfFee:   parseFloat(data.selfFee) || 0
+    };
+  });
+  _payoutAreas = _payoutAllAreas
+    .filter(a => a.isActive)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+  _payoutCanonicalNames = _payoutAreas.map(a => a.areaId);
+  console.log('[payout] /deliveryAreas: loaded', _payoutAllAreas.length, 'docs,', _payoutAreas.length, 'active');
+
+  _payoutMatrix = {}; _payoutMatrixRaw = null; _payoutMatrixWrap = 'matrix';
+  try {
+    const matrixDoc = await getDoc(doc(db, 'config', 'shippingMatrix'));
+    if (!matrixDoc.exists()) {
+      console.warn('[payout] /config/shippingMatrix document does not exist');
+    } else {
+      _payoutMatrixRaw = matrixDoc.data();
+      const ex = _mxExtract(_payoutMatrixRaw);
+      _payoutMatrix = ex.matrix; _payoutMatrixWrap = ex.wrap;
+      if (Object.keys(_payoutMatrix).length === 0) {
+        console.warn('[payout] config/shippingMatrix exists but no valid matrix structure was found inside it');
+      }
+    }
+  } catch(e) {
+    console.error('[payout] error loading /config/shippingMatrix:', e);
+  }
+
+  _payoutVersions = []; _payoutAllVersions = [];
+  try {
+    const vs = await getDocs(collection(db, MATRIX_VERSIONS));
+    _payoutAllVersions = vs.docs.map(d => ({ id: d.id, ...d.data() }))
+      .filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v.effective_from || '') && v.matrix && typeof v.matrix === 'object')
+      .sort((a, b) => (b.created_ms || 0) - (a.created_ms || 0));
+    _payoutVersions = _payoutAllVersions.filter(v => !v.undone)
+      .sort((a, b) => a.effective_from.localeCompare(b.effective_from) || (a.created_ms || 0) - (b.created_ms || 0));
+  } catch (e) {
+    console.warn('[payout] price versions unavailable — using the live matrix:', e && e.code);
+  }
+}
+
+/** Price source for a trip date: { matrix, selfFees, version|null }. */
+function payoutPriceSource(date) {
+  const d = date || localDateStr();
+  let v = null;
+  for (const x of _payoutVersions) { if (x.effective_from <= d) v = x; }
+  if (v) return { matrix: v.matrix || {}, selfFees: v.selfFees || {}, version: v };
+  const selfFees = {};
+  _payoutAllAreas.forEach(a => { selfFees[a.areaId] = a.selfFee; });
+  return { matrix: _payoutMatrix, selfFees, version: null };
+}
+
+/** Base price for from → to on a date, or null when there is none. */
+function payoutPriceFor(from, to, date) {
+  if (!from || !to) return null;
+  const src = payoutPriceSource(date);
+  if (from === to) {
+    let fee = src.selfFees[from];
+    if (fee == null) {
+      const n = _payoutNormalise(from);
+      for (const [k, v] of Object.entries(src.selfFees)) if (_payoutNormalise(k) === n) { fee = v; break; }
+    }
+    fee = parseFloat(fee);
+    return fee > 0 ? fee : null;
+  }
+  let fromRow = src.matrix[from];
+  if (!fromRow) {
+    const nFrom = _payoutNormalise(from);
+    for (const [k, v] of Object.entries(src.matrix)) if (_payoutNormalise(k) === nFrom) { fromRow = v; break; }
+  }
+  if (!fromRow) return null;
+  let p = fromRow[to];
+  if (p == null) {
+    const nTo = _payoutNormalise(to);
+    for (const [k, v] of Object.entries(fromRow)) if (_payoutNormalise(k) === nTo) { p = v; break; }
+  }
+  p = parseFloat(p);
+  return isNaN(p) ? null : p;
 }
 
 // A partially delivered order is still a completed trip: full matrix fee.
@@ -5814,74 +6553,9 @@ async function loadPayoutOrders() {
     // etc. as fake "destinations." That collection never contained the matrix.
     // ═══════════════════════════════════════════════════════════════════════
 
-    // ── 1. Load zone metadata from /deliveryAreas ──
-    const areasSnap = await getDocs(collection(db, 'deliveryAreas'));
-    if (areasSnap.empty) {
-      console.warn('[payout] /deliveryAreas collection is empty');
-    }
-
-    const allAreas = areasSnap.docs.map(d => {
-      const data = d.data();
-      return {
-        id:        d.id,
-        areaId:    data.areaId    || d.id,
-        name:      data.name      || data.areaId || d.id,
-        cluster:   data.cluster   || '',
-        sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 999,
-        isActive:  data.isActive !== false,                 // default true
-        selfFee:   parseFloat(data.selfFee) || 0
-      };
-    });
-
-    _payoutAreas = allAreas
-      .filter(a => a.isActive)
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
-
-    // Canonical list = ordered areaIds. This drives the dropdown order.
-    _payoutCanonicalNames = _payoutAreas.map(a => a.areaId);
-
-    console.log('[payout] /deliveryAreas: loaded', allAreas.length, 'docs,',
-                _payoutAreas.length, 'active');
-
-    // ── 2. Load cross-zone matrix from /config/shippingMatrix ──
-    _payoutMatrix = {};
-    try {
-      const matrixDoc = await getDoc(doc(db, 'config', 'shippingMatrix'));
-      if (!matrixDoc.exists()) {
-        console.warn('[payout] /config/shippingMatrix document does not exist');
-      } else {
-        const raw = matrixDoc.data();
-        console.group('[payout] /config/shippingMatrix diagnostic');
-        console.log('Top-level fields:', Object.keys(raw).join(', '));
-        console.log('Full data:', JSON.parse(JSON.stringify(raw)));
-        console.groupEnd();
-
-        // The matrix may be at the top level OR nested under a wrapper field.
-        // A valid matrix entry has VALUES that are themselves objects (the
-        // per-from-zone row map). Pick the first wrapper that satisfies that.
-        const candidates = [raw.matrix, raw.fees, raw.prices, raw.rates,
-                            raw.shippingMatrix, raw];
-        for (const cand of candidates) {
-          if (!cand || typeof cand !== 'object' || Array.isArray(cand)) continue;
-          const keys = Object.keys(cand);
-          if (!keys.length) continue;
-          // Need at least one entry to be a nested object (the per-from row)
-          const sampleVal = cand[keys[0]];
-          if (sampleVal && typeof sampleVal === 'object' && !Array.isArray(sampleVal)) {
-            _payoutMatrix = cand;
-            console.log('[payout] Matrix located. From-zones:', keys.length,
-                        '. Sample from-zone "' + keys[0] + '" has',
-                        Object.keys(sampleVal).length, 'destinations');
-            break;
-          }
-        }
-        if (Object.keys(_payoutMatrix).length === 0) {
-          console.warn('[payout] config/shippingMatrix exists but no valid matrix structure was found inside it');
-        }
-      }
-    } catch(e) {
-      console.error('[payout] error loading /config/shippingMatrix:', e);
-    }
+    // ── 1+2. Areas (/deliveryAreas), live matrix (/config/shippingMatrix) and
+    //        dated price versions — shared with the ⚙️ Edit Prices panel.
+    await loadPayoutPricing();
 
     // Fetch all delivery_confirm docs for this driver with status "Delivered"
     // Every Delivered confirm for this driver, paged (a bare limit(500) with no
@@ -6086,6 +6760,7 @@ function renderPayoutTable() {
       const row = _payoutRows[idx];
       if (sel.classList.contains('payout-from')) row.from_zone = sel.value;
       else                                        row.to_zone   = sel.value;
+      row.dirty = true;
       recomputeRowFee(idx);
       updatePayoutTotal();
       refreshSaveAllButton();
@@ -6096,6 +6771,7 @@ function renderPayoutTable() {
     const idx = parseInt(inp.dataset.idx);
     inp.addEventListener('input', () => {
       _payoutRows[idx].extraFees = parseFloat(inp.value) || 0;
+      _payoutRows[idx].dirty = true;
       recomputeRowFee(idx);
       updatePayoutTotal();
       refreshSaveAllButton();
@@ -6109,10 +6785,27 @@ function renderPayoutTable() {
     });
   });
 
-  // Recompute all fees after render (base + extras)
-  _payoutRows.forEach((_, idx) => recomputeRowFee(idx));
+  // Fees after render: unsaved / edited rows are priced for their date; saved
+  // rows show their stored fee (PR 34 — never silently repriced).
+  _payoutRows.forEach((_, idx) => refreshRowFee(idx));
   updatePayoutTotal();
   refreshSaveAllButton();
+}
+
+/** Saved trip that nobody has edited in this session: show its stored fee
+ *  (snapshot from save time). Never reprice it from the current matrix. */
+function showStoredRowFee(idx) {
+  const row  = _payoutRows[idx];
+  const cell = document.getElementById('payout-fee-' + idx);
+  row.priceMissing = false;
+  row.fee = (parseFloat(row.baseFee) || 0) + (parseFloat(row.extraFees) || 0);
+  if (cell) cell.textContent = (parseFloat(row.extraFees) || 0) > 0
+    ? row.baseFee.toFixed(2) + ' + ' + row.extraFees.toFixed(2) + ' = ' + row.fee.toFixed(2) + ' EGP'
+    : row.fee.toFixed(2) + ' EGP';
+}
+function refreshRowFee(idx) {
+  const row = _payoutRows[idx];
+  if (row && row.saved && !row.dirty) showStoredRowFee(idx); else recomputeRowFee(idx);
 }
 
 function recomputeRowFee(idx) {
@@ -6124,49 +6817,10 @@ function recomputeRowFee(idx) {
     return;
   }
 
-  let priceValue = null;
-
-  // ── DIAGONAL: same from/to → use selfFee from /deliveryAreas metadata ──
-  if (row.from_zone === row.to_zone) {
-    const fromArea = _payoutAreas.find(a => a.areaId === row.from_zone)
-                  || _payoutAreas.find(a => _payoutNormalise(a.areaId) === _payoutNormalise(row.from_zone));
-    if (fromArea && fromArea.selfFee > 0) {
-      priceValue = fromArea.selfFee;
-    } else {
-      console.warn('[payout] no selfFee for diagonal zone:', row.from_zone);
-    }
-  } else {
-    // ── OFF-DIAGONAL: lookup /config/shippingMatrix[from][to] ──
-    let fromRow = _payoutMatrix[row.from_zone];
-    // Normalised fallback for the From key
-    if (!fromRow) {
-      const nFrom = _payoutNormalise(row.from_zone);
-      for (const [k, v] of Object.entries(_payoutMatrix)) {
-        if (_payoutNormalise(k) === nFrom) { fromRow = v; break; }
-      }
-    }
-    if (!fromRow) {
-      console.warn('[payout] no matrix row for from zone:', row.from_zone);
-      console.log('[payout] Available from-zone keys in matrix (' +
-                  Object.keys(_payoutMatrix).length + '):',
-                  Object.keys(_payoutMatrix).join(', '));
-    } else {
-      // Direct destination lookup, then normalised fallback
-      priceValue = fromRow[row.to_zone];
-      if (priceValue == null) {
-        const nTo = _payoutNormalise(row.to_zone);
-        for (const [k, v] of Object.entries(fromRow)) {
-          if (_payoutNormalise(k) === nTo) { priceValue = v; break; }
-        }
-      }
-      if (priceValue == null) {
-        console.warn('[payout] no price for ' + row.from_zone + ' → ' + row.to_zone);
-        const keys = Object.keys(fromRow);
-        console.log('[payout] Available destinations for ' + row.from_zone +
-                    ' (' + keys.length + '):', keys.join(', '));
-      }
-    }
-  }
+  // PR 34: the price in effect on the trip's date (dated versions), falling
+  // back to the live matrix / selfFee when no versions exist yet.
+  const priceValue = payoutPriceFor(row.from_zone, row.to_zone, row.date);
+  if (priceValue == null) console.warn('[payout] no price for ' + row.from_zone + ' → ' + row.to_zone + ' on ' + row.date);
 
   // Base fee comes from the matrix / selfFee lookup; final fee adds the per-row Extra Fees
   const baseFee  = parseFloat(priceValue) || 0;
@@ -6212,8 +6866,9 @@ async function savePayoutRow(idx) {
     return;
   }
 
-  // Recompute the row's fee one last time before committing (defensive)
-  recomputeRowFee(idx);
+  // Recompute before committing — unless it is a saved trip nobody changed,
+  // which keeps its stored fee (re-saving must not reprice it).
+  refreshRowFee(idx);
   if (row.priceMissing) {
     showToast('No matrix price for ' + row.from_zone + ' → ' + row.to_zone + '. Fix the Payout Matrix first.', 'warning', 5000);
     return;
@@ -6240,6 +6895,7 @@ async function savePayoutRow(idx) {
     });
 
     row.saved      = true;
+    row.dirty      = false;
     row.savedDocId = payoutDocId;
 
     hideLoader();
@@ -6317,6 +6973,7 @@ async function savePayoutAllPending() {
       });
 
       row.saved      = true;
+      row.dirty      = false;
       row.savedDocId = payoutDocId;
       totalEGP      += parseFloat(row.fee) || 0;
       succeeded++;
