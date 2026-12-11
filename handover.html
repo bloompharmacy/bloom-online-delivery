@@ -1475,17 +1475,33 @@ async function annotateCarryOver(o) {
 }
 
 // ── Submit — uses Firestore transaction for duplicate prevention ───────────────
+// A handover write that hangs (stalled connection after the tablet slept,
+// flaky Wi-Fi) must not freeze the screen: each order gets this long, then it
+// counts as "not saved" and stays on the list for the next Submit.
+const SUBMIT_ORDER_TIMEOUT_MS = Number(window.__bloomSubmitTimeoutMs) || 25000;   // test hook
+let _submitting = false;
+function withTimeout(p, ms) {
+  let t;
+  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('TIMEOUT')), ms); })])
+    .finally(() => clearTimeout(t));
+}
+
 async function submitHandover() {
   const agent_id = document.getElementById('agent-select').value;
   const notes    = document.getElementById('notes-input').value.trim();
   if (!agent_id) { showToast('Please select a delivery agent first', 'warning'); return; }
   if (!orders.length) { showToast('Add at least one order first', 'warning'); return; }
+  if (_submitting) return;                       // double tap while saving
+  _submitting = true;
+  document.getElementById('btn-submit').disabled = true;
   showLoader('Saving handover...');
+  try {
 
   const ts       = new Date();
   const todayUTC = ts.toISOString().split('T')[0];
   const saved    = [];
   const duplicates = [];
+  const failed   = [];
 
   // Statuses that allow the same Order ID to be re-entered on the same day.
   // An order that is still active (Handed Over) or successfully completed
@@ -1536,6 +1552,11 @@ async function submitHandover() {
           const isVoided   = !!prevData.isVoided;
 
           if (!REENTERABLE_STATUSES.includes(prevStatus) && !isVoided) {
+            // Same driver + same staff + still Handed Over = an earlier Submit
+            // of THIS handover whose write landed after it timed out. It is
+            // already saved, so it leaves the list like a saved order.
+            if (prevStatus === 'Handed Over' && prevData.agent_id === agent_id &&
+                prevData.handover_by === session.username) throw new Error('ALREADY_SAVED');
             // Still active or successfully delivered — hard duplicate.
             throw new Error('DUPLICATE');
           }
@@ -1573,24 +1594,35 @@ async function submitHandover() {
   const HANDOVER_COMMIT_CONCURRENCY = 8;
   for (let i = 0; i < orders.length; i += HANDOVER_COMMIT_CONCURRENCY) {
     const chunk = orders.slice(i, i + HANDOVER_COMMIT_CONCURRENCY);
-    const results = await Promise.allSettled(chunk.map(commitOneOrder));
+    const results = await Promise.allSettled(chunk.map(o => withTimeout(commitOneOrder(o), SUBMIT_ORDER_TIMEOUT_MS)));
     results.forEach((res, j) => {
       const o = chunk[j];
-      if (res.status === 'fulfilled') {
+      if (res.status === 'fulfilled' || (res.reason && res.reason.message === 'ALREADY_SAVED')) {
         saved.push(o.order_id);
       } else if (res.reason && res.reason.message === 'DUPLICATE') {
         duplicates.push(o.order_id);
       } else {
-        // Network / rules error — surface via the duplicate bucket so the
-        // user knows which order IDs need attention.
+        // Network / timeout / rules error: NOT a duplicate. The order stays on
+        // the list so the next Submit retries it (a timed-out write that did
+        // land is then reported as a duplicate, never written twice).
         console.error('[handover submit]', o.order_id, res.reason);
-        duplicates.push(o.order_id);
+        failed.push(o.order_id);
       }
     });
+    showLoader('Saving handover... ' + Math.min(i + HANDOVER_COMMIT_CONCURRENCY, orders.length) + '/' + orders.length);
   }
 
   hideLoader();
-  if (saved.length > 0) {
+  if (failed.length) {
+    // Keep only the orders that still need saving; saved + duplicates leave the list.
+    const keep = new Set(failed);
+    orders = orders.filter(o => keep.has(o.order_id));
+    try { localStorage.setItem(HO_KEY, JSON.stringify(orders)); } catch(e) {}
+    renderOrders();
+    showToast((saved.length ? 'Saved ' + saved.length + '. ' : '') +
+      failed.length + ' order(s) not saved (connection problem) — they are still listed, press Complete Handover again.' +
+      (duplicates.length ? ' ' + duplicates.length + ' duplicate(s) skipped.' : ''), 'error');
+  } else if (saved.length > 0) {
     const msg = duplicates.length
       ? 'Saved ' + saved.length + ' orders. ' + duplicates.length + ' duplicates skipped.'
       : saved.length + ' orders saved!';
@@ -1610,6 +1642,14 @@ async function submitHandover() {
     renderOrders(); stopCamera();
   } else {
     showToast('All orders already exist', 'warning');
+  }
+  } catch (e) {
+    console.error('[handover submit] unexpected', e);
+    showToast('Saving failed: ' + (e && e.message || e) + ' — your scanned orders are kept, try again.', 'error');
+  } finally {
+    hideLoader();                                // never leave the spinner up
+    _submitting = false;
+    document.getElementById('btn-submit').disabled = orders.length === 0;
   }
 }
 

@@ -198,10 +198,8 @@ async function handleUpdate(db: Firestore, payload: Payload): Promise<void> {
     // keep the original total: the driver collects and payout reads this.
     "customer.firstName": payload.customer?.first_name || addr.first_name || snap.data()?.customer?.firstName || "",
     "customer.lastName": payload.customer?.last_name || addr.last_name || snap.data()?.customer?.lastName || "",
-    "orderTotal": payload.total_price || snap.data()?.orderTotal || "0.00",
-    "lineItems": Array.isArray(payload.line_items) ? payload.line_items.map((item: Payload) => ({
-      title: item.title, quantity: item.quantity, price: item.price, sku: item.sku || null,
-    })) : (snap.data()?.lineItems || []),
+    "orderTotal": orderTotalOf(payload) || snap.data()?.orderTotal || "0.00",
+    "lineItems": Array.isArray(payload.line_items) ? activeLineItems(payload) : (snap.data()?.lineItems || []),
     "fulfillmentStatus": payload.fulfillment_status || null,
     "shippingAddress.city": addr.city || snap.data()?.shippingAddress?.city || "",
     "shippingAddress.province": addr.province || null,
@@ -255,6 +253,41 @@ export function shippingMethodOf(payload: Payload): string | null {
   return title ? title.slice(0, 100) : null;
 }
 
+/**
+ * Order total after Shopify order edits (items removed/added, discounts):
+ * current_total_price reflects edits, total_price is the ORIGINAL total.
+ * Falls back to total_price for payloads without the current_* fields.
+ */
+export function orderTotalOf(payload: Payload): string | null {
+  const cur = payload.current_total_price;
+  if (cur !== undefined && cur !== null && String(cur).trim() !== "") return String(cur);
+  const orig = payload.total_price;
+  return orig !== undefined && orig !== null && String(orig).trim() !== "" ? String(orig) : null;
+}
+
+/**
+ * Line items still on the order. An order edit keeps a removed item in
+ * line_items with current_quantity 0, so: drop lines whose current_quantity is
+ * 0 and use current_quantity as the quantity. (fulfillable_quantity is NOT
+ * used: it drops to 0 once an item is fulfilled, which is not a removal.)
+ * Payloads without current_quantity keep every line with its quantity.
+ */
+export function activeLineItems(payload: Payload): Array<Record<string, unknown>> {
+  const items: Payload[] = Array.isArray(payload.line_items) ? payload.line_items : [];
+  return items
+    .map((item) => {
+      const hasCur = item.current_quantity !== undefined && item.current_quantity !== null;
+      return {item, qty: hasCur ? Number(item.current_quantity) : item.quantity};
+    })
+    .filter(({qty}) => !(typeof qty === "number" && qty <= 0))
+    .map(({item, qty}) => ({
+      title: item.title,
+      quantity: qty,
+      price: item.price,
+      sku: item.sku || null,
+    }));
+}
+
 export function buildOrderDocument(payload: Payload): Record<string, unknown> {
   const addr = payload.shipping_address || payload.billing_address || {};
   return {
@@ -279,14 +312,9 @@ export function buildOrderDocument(payload: Payload): Record<string, unknown> {
       phone: addr.phone || null,
     },
 
-    lineItems: (payload.line_items || []).map((item: Payload) => ({
-      title: item.title,
-      quantity: item.quantity,
-      price: item.price,
-      sku: item.sku || null,
-    })),
+    lineItems: activeLineItems(payload),
 
-    orderTotal: payload.total_price || "0.00",
+    orderTotal: orderTotalOf(payload) || "0.00",
     currency: payload.currency || "EGP",
     financialStatus: payload.financial_status || null,
     // e.g. ["Cash on Delivery (COD)"], ["valU"] — the driver app derives

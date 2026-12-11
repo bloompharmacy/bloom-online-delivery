@@ -105,6 +105,30 @@ async function waitWarm() {
   const e2 = (await db.doc("orders/7000000000002").get()).data();
   ok(e2.orderTotal === "199.50" && e2.fulfillmentStatus === "fulfilled" && e2.lineItems.length === 1 && e2.lineItems[0].sku === "SKU9" &&
      e2.customer.firstName === "Mona" && e2.customer.lastName === "Edited" && e2.status === "pending", "update refreshes total, items, fulfillment + name (status untouched)");
+  // Shopify order edit (PR 31, e.g. #260163620: 780 EGP / 2 items → 510 EGP / 1 item):
+  // total_price stays the ORIGINAL total, current_total_price is the edited one,
+  // and the removed line stays in line_items with current_quantity 0.
+  const edited = {total_price: "780.00", current_total_price: "510.00", fulfillment_status: null,
+    line_items: [{title: "Kept", quantity: 1, current_quantity: 1, fulfillable_quantity: 1, price: "510.00", sku: "K1"},
+                 {title: "Removed", quantity: 1, current_quantity: 0, fulfillable_quantity: 0, price: "270.00", sku: "R1"}]};
+  ok(await post("orders/create", order(7000000000020, "#B260163620", {total_price: "780.00", current_total_price: "780.00",
+    line_items: [{title: "Kept", quantity: 1, current_quantity: 1, price: "510.00", sku: "K1"}, {title: "Removed", quantity: 1, current_quantity: 1, price: "270.00", sku: "R1"}]})) === 200, "order to be edited → 200");
+  let o20 = (await db.doc("orders/7000000000020").get()).data();
+  ok(o20.orderTotal === "780.00" && o20.lineItems.length === 2, "before the edit: 780.00, 2 items");
+  ok(await post("orders/updated", order(7000000000020, "#B260163620", edited)) === 200, "orders/updated after a Shopify order edit → 200");
+  o20 = (await db.doc("orders/7000000000020").get()).data();
+  ok(o20.orderTotal === "510.00", "edited order: total = current_total_price (510.00), not the original 780.00 — got " + o20.orderTotal);
+  ok(o20.lineItems.length === 1 && o20.lineItems[0].sku === "K1" && o20.lineItems[0].quantity === 1, "edited order: removed line (current_quantity 0) dropped → 1 item");
+  ok(await post("orders/updated", order(7000000000020, "#B260163620", {...edited, fulfillment_status: "fulfilled",
+    line_items: [{title: "Kept", quantity: 1, current_quantity: 1, fulfillable_quantity: 0, price: "510.00", sku: "K1"},
+                 {title: "Removed", quantity: 1, current_quantity: 0, fulfillable_quantity: 0, price: "270.00", sku: "R1"}]})) === 200 &&
+     (await db.doc("orders/7000000000020").get()).data().lineItems.length === 1, "after fulfilment (fulfillable_quantity 0) the kept item still counts");
+  ok(await post("orders/updated", order(7000000000021, "#B260163621", {current_total_price: "300.00", total_price: "450.00",
+    line_items: [{title: "A", quantity: 3, current_quantity: 2, price: "150.00"}]})) === 200, "update-first order with an edit → 200");
+  const o21 = (await db.doc("orders/7000000000021").get()).data();
+  ok(o21.orderTotal === "300.00" && o21.lineItems[0].quantity === 2, "order created from an update uses current total + current quantity");
+  ok(await post("orders/create", order(7000000000022, "#B260163622")) === 200 &&
+     (await db.doc("orders/7000000000022").get()).data().orderTotal === "90.00", "payload without current_* fields falls back to total_price");
   ok(await post("orders/create", order(7000000000010, "#B260163510", {shipping_lines: [{title: "Bloom Express", code: "bloom-express"}]})) === 200 &&
      (await db.doc("orders/7000000000010").get()).data().shippingMethod === "Bloom Express", "create saves shippingMethod from shipping_lines[0].title");
   ok(await post("orders/updated", order(7000000000010, "#B260163510", {note: "x"})) === 200 &&

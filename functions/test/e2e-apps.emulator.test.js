@@ -632,6 +632,8 @@ async function loadRules() {
       ok(await page.evaluate(() => !!document.querySelector("#throughput-heatmap table") || document.getElementById("throughput-heatmap").innerText.length > 0), "6c: throughput heatmap rendered");
       ok(await page.evaluate(() => document.getElementById("driver-hourly-body").innerText.includes("DRV1")), "6c: driver productivity by hour rendered");
       ok(await page.evaluate(() => !/Loading\.\.\./.test(document.getElementById("peak-vol-body").innerText)), "6c: peak volumes rendered");
+      const comp = await page.evaluate(() => { const c = document.querySelector('#driver-perf-body .perf-completion[data-agent="DRV1"]'); return c ? {d: +c.dataset.delivered, a: +c.dataset.assigned, t: c.innerText} : null; });
+      ok(!!comp && comp.a > 0 && comp.d <= comp.a && comp.t.includes("سلم " + comp.d + " من أصل " + comp.a), "PR31: Driver Performance shows delivered vs assigned (سلم X من أصل Y) " + JSON.stringify(comp));
       await page.click('.nav-item[data-tab="users"]');
       ok(await waitFor(async () => (await activeTab()) === "tab-users"), "6c: switch to Users");
       await page.goBack();
@@ -667,7 +669,7 @@ async function loadRules() {
     await page.evaluate(() => document.addEventListener("click", (e) => { if (e.target.closest("a.wa-btn")) e.preventDefault(); }, true));
     const waHref = (id) => page.evaluate((id) => { const c = [...document.querySelectorAll(".order-assign-card")].find((x) => x.dataset.key.startsWith(id)); const a = c && c.querySelector('a[data-act="wa"]'); return a ? a.getAttribute("href") : null; }, id);
     const h1 = await waHref("260150001");
-    ok(!!h1 && h1.startsWith("https://wa.me/201012345678?text=") && decodeURIComponent(h1.split("text=")[1]) === "السلام عليكم، معك مندوب صيدليات بلوم بخصوص طلبك رقم #B260150001", "wa: card button → +20 number with the Arabic greeting and order number");
+    ok(!!h1 && h1.startsWith("https://wa.me/201012345678?text=") && decodeURIComponent(h1.split("text=")[1]) === "مساء الخير، معك مندوب صيدليات بلووم بخصوص طلبك رقم #B260150001", "wa: card button → +20 number with the Arabic greeting and order number");
     ok((await waHref("260150002") || "").startsWith("https://wa.me/201112223333?"), "wa: +20 with spaces normalised");
     ok(await waHref("260150003") === null, "wa: no button when the order has no phone");
     await page.click('.order-assign-card[data-key^="260150001"] a[data-act="wa"]');
@@ -726,11 +728,11 @@ async function loadRules() {
     ok(await waitFor(() => visible(page, "#wa-templates")), "wa: templates row in the order details");
     const tpl = () => page.evaluate(() => [...document.querySelectorAll("#wa-templates [data-tpl]")].map((a) => [a.textContent.trim(), decodeURIComponent(a.href.split("text=")[1])]));
     let t = await tpl();
-    ok(t.length === 3 && t[1][1] === "السلام عليكم، معك مندوب صيدليات بلوم بخصوص طلبك رقم #B260150002. ممكن تبعتلي اللوكيشن وتفاصيل العنوان من فضلك؟", "wa: Arabic location template with order number");
+    ok(t.length === 3 && t[1][1] === "مساء الخير، معك مندوب صيدليات بلووم بخصوص طلبك رقم #B260150002. ممكن تبعتلي اللوكيشن وتفاصيل العنوان (الدور والشقة) من فضلك؟", "wa: Arabic location template asks for floor + apartment (مساء الخير / بلووم)");
     ok((await page.evaluate(() => document.getElementById("os-wa").href)).startsWith("https://wa.me/201112223333?"), "wa: quick button next to the phone in details");
     await page.click('#wa-lang [data-lang="en"]');
     t = await tpl();
-    ok(t[2][1] === "Hello, this is the Bloom Pharmacies delivery driver for order #B260150002. What time works best for you to receive your order today?" && t[0][0] === "Greeting", "wa: EN toggle switches templates + labels");
+    ok(t[2][1] === "Hi, this is the Bloom Pharmacy delivery for order #B260150002. What time works best for you to receive your order today?" && t[1][1] === "Hi, this is the Bloom Pharmacy delivery for order #B260150002. Could you please share your location pin and address details (including floor and apartment)?" && t[0][0] === "Greeting", "wa: EN toggle switches templates + labels");
     ok((await ls(page)).bloom_os_pref_wa_lang === "en", "wa: language choice remembered");
     await page.click("#btn-back-to-list");
     await page.click('.order-assign-card[data-key^="260150003"] [data-act="open"]');
@@ -1328,6 +1330,44 @@ async function loadRules() {
     ok(await Pt.page.evaluate(() => document.getElementById("uRole").textContent.trim() === "Data Entry"), "data_entry: portal shows the role as 'Data Entry'");
     await Pt.ctx.close();
     if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
+  }
+
+  // ---------------- PR 31: handover Submit never hangs ----------------
+  {
+    const today = new Date().toISOString().split("T")[0];
+    const H = await newPage(browser);
+    await H.ctx.addInitScript(() => { window.__bloomSubmitTimeoutMs = 3000; });
+    await H.page.goto(ORIGIN + "handover.html");
+    await ready(H.page, "handover.html");
+    await H.page.fill("#username-input", "staff1"); await H.page.fill("#passcode-input", "3333");
+    await H.page.click("#unlock-btn");
+    ok(await waitFor(() => visible(H.page, "#main-app")), "submit: staff opens handover");
+    const IDS = ["260186001", "260186002", "260186003"];
+    for (const id of IDS) {
+      await H.page.fill("#order-id-input", id);
+      await H.page.selectOption("#zone-select", {index: 1});
+      await H.page.click("#btn-add");
+      await H.page.waitForTimeout(150);
+    }
+    await H.page.selectOption("#agent-select", "DRV1");
+    // Stall every Firestore commit (a dead connection): the request never answers.
+    const stall = (route) => {};
+    await H.page.route(/documents:commit/, stall);
+    const t0 = Date.now();
+    await H.page.click("#btn-submit");
+    ok(await waitFor(() => H.page.evaluate(() => getComputedStyle(document.getElementById("loader")).display === "none"), 15000), "submit: spinner clears even when the connection stalls (" + Math.round((Date.now() - t0) / 1000) + "s)");
+    ok(await H.page.evaluate(() => document.querySelectorAll("#order-list .order-item").length) === 3, "submit: unsaved orders stay on the list");
+    ok(await H.page.evaluate(() => /not saved/.test(document.body.innerText)), "submit: tells staff the orders were not saved and to press again");
+    ok(!(await H.page.evaluate(() => document.getElementById("btn-submit").disabled)), "submit: button usable again");
+    ok(JSON.parse((await ls(H.page)).bloom_os_ho || "[]").length === 3, "submit: unsaved orders kept for a reload");
+    await H.page.unroute(/documents:commit/, stall);
+    await H.page.click("#btn-submit");
+    ok(await waitFor(async () => (await Promise.all(IDS.map((id) => db.doc(`handover_log/${id}_${today}`).get()))).every((d) => d.exists)), "submit: second press saves all 3");
+    ok(await waitFor(() => H.page.evaluate(() => document.querySelectorAll("#order-list .order-item").length === 0)), "submit: list clears once saved");
+    const hl186 = (await db.collection("handover_log").where("order_id", "in", IDS).get()).docs.map((d) => d.id);
+    ok(hl186.length === 3 && hl186.every((k) => !k.includes("_r")), "submit: a write that landed after its timeout is never saved twice " + hl186.join(","));
+    ok(H.errors.length === 0, "submit: no page errors " + H.errors.join(" | "));
+    await H.ctx.close();
   }
 
   // ---------------- BULK REASSIGN / DELETE UNDELIVERED (PR 25) ----------------
