@@ -278,7 +278,14 @@ async function client(uid, claims) {
   await denied(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({is_paid: true})), "data_entry re-save with extra fields");
   await denied(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({shipping_fee: -1})), "data_entry re-save with a negative fee");
   await denied(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip({store_id: "WN01"})), "data_entry re-save moving the trip to another store");
-  await denied(deleteDoc(doc(de.db, `agent_payout/DRV1_${KD2}`)), "data_entry deletes a payout trip");
+  // PR 35: Bulk Clear — data_entry may remove a recorded trip (Online store only); staff/drivers may not
+  await denied(deleteDoc(doc(staff.db, `agent_payout/DRV1_${KD2}`)), "staff clears a payout trip");
+  await denied(deleteDoc(doc(drv.db, `agent_payout/DRV1_${KD2}`)), "driver clears a payout trip");
+  await allowed(deleteDoc(doc(de.db, `agent_payout/DRV1_${KD2}`)), "data_entry clears (deletes) a recorded payout trip");
+  await allowed(setDoc(doc(de.db, `agent_payout/DRV1_${KD2}`), trip()), "data_entry records the trip again after clearing");
+  await allowed(setDoc(doc(mgr.db, "agent_payout/WN_x"), {agent_id: "DRV1", doc_key: "x", store_id: "WN01", shipping_fee: 1}), "manager seeds another store's trip");
+  await denied(deleteDoc(doc(de.db, "agent_payout/WN_x")), "data_entry clears another store's trip");
+  await allowed(deleteDoc(doc(mgr.db, "agent_payout/WN_x")), "manager clears a payout trip");
   await denied(setDoc(doc(de.db, "agent_payout/DRV1_other"), trip({doc_key: "x_2026-12-09"})), "data_entry trip with a mismatched doc id");
   await denied(setDoc(doc(de.db, `agent_payout/DRV2_${K2}`), trip({agent_id: "DRV2", doc_key: K2, is_paid: true})), "data_entry trip with extra fields");
   await denied(setDoc(doc(de.db, `agent_payout/DRV2_${K2}`), trip({agent_id: "DRV2", doc_key: K2, shipping_fee: -5})), "data_entry trip with a negative fee");

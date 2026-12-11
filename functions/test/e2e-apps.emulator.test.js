@@ -178,7 +178,7 @@ async function loadRules() {
     ok(await waitFor(() => visible(page, "#main-app")), "handover: username + passcode login opens the app");
     let s = await ls(page);
     const hs = JSON.parse(s.bloom_os_hs || "{}");
-    ok(hs.passcode === "u_staff" && hs.store_id === "Online" && hs.loginTs > 0, "handover: session uses resolved doc id, store 'Online', 60-min clock");
+    ok(hs.passcode === "u_staff" && hs.store_id === "Online" && hs.loginTs > 0, "handover: session uses resolved doc id, store 'Online', 12-hour clock");
     const claims = await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); const t = await m.getAuth().currentUser.getIdTokenResult(); return t.claims; });
     ok(claims.role === "staff" && claims.passcode === "u_staff", "handover: token carries the minted claims");
     ok(!(await page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return m.getAuth().currentUser.isAnonymous; })), "handover: signed in as the user's own Auth identity (not anonymous)");
@@ -1543,6 +1543,307 @@ async function loadRules() {
     for (const id of ["MX1", "MX2", "MX3", "new_capital_x"]) await db.doc(`deliveryAreas/${id}`).delete();
     for (const id of ["PA1", "PA2", "PA3"]) await db.doc(`deliveryAreas/${id}`).set({isActive: true}, {merge: true});
     if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
+  }
+
+  // ---------------- PR 35: sessions survive idle / sleep / token refresh ----------------
+  {
+    const consoleOf = (p) => { const out = []; p.on("console", (m) => out.push(m.text())); return out; };
+    const spySwal = (p) => p.evaluate(() => {
+      window.__swal = [];
+      const f = window.Swal.fire.bind(window.Swal);
+      window.Swal.fire = (o) => { window.__swal.push(typeof o === "object" ? (o.title || o.text || "") : String(o)); return f(o); };
+    });
+    const swalTitles = (p) => p.evaluate(() => window.__swal || []);
+    const fastWatch = (ctx) => ctx.addInitScript(() => { window.__bloomRevokeCheckMs = 1500; });
+
+    // Handover (staff1): disconnect, failing token refresh, then a genuine deactivation
+    const H = await newPage(browser);
+    await fastWatch(H.ctx);
+    const hLog = consoleOf(H.page);
+    await H.page.goto(ORIGIN + "handover.html");
+    await ready(H.page, "handover.html");
+    await H.page.fill("#username-input", "staff1");
+    await H.page.fill("#passcode-input", "3333");
+    await H.page.click("#unlock-btn");
+    ok(await waitFor(() => visible(H.page, "#main-app")), "session: handover signed in (staff1)");
+    await spySwal(H.page);
+    // 1. Network drop (laptop asleep / Wi-Fi gone) for several watch ticks
+    await H.ctx.setOffline(true);
+    await H.page.evaluate(() => { window.dispatchEvent(new Event("offline")); document.dispatchEvent(new Event("visibilitychange")); });
+    await H.page.waitForTimeout(6000);
+    await H.ctx.setOffline(false);
+    await H.page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await H.page.waitForTimeout(4000);
+    ok(await visible(H.page, "#main-app") && !!(await ls(H.page)).bloom_os_hs, "session: handover stays signed in through a network drop");
+    // 2. Token refresh itself fails (Auth server unreachable) for several ticks
+    await H.page.route(/securetoken|identitytoolkit/, (r) => r.abort("internetdisconnected"));
+    await H.page.waitForTimeout(6000);
+    ok(hLog.some((t) => /token refresh skipped \(transient\)/.test(t)), "session: handover saw the failed token refresh and treated it as transient");
+    await H.page.unroute(/securetoken|identitytoolkit/);
+    await H.page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await H.page.waitForTimeout(3000);
+    let titles = await swalTitles(H.page);
+    ok(await visible(H.page, "#main-app") && !titles.some((t) => /Deactivated|session has ended/i.test(t)) && !hLog.some((t) => /session ended by the server/.test(t)),
+      "session: no false 'Account Deactivated' and no forced logout in handover " + JSON.stringify(titles));
+    const fresh = await H.page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js");
+      const t = await m.getAuth().currentUser.getIdTokenResult(true); return t.claims.role; });
+    ok(fresh === "staff", "session: token refreshes silently once the connection is back (claims intact)");
+    // 12-hour session limit (was 60 minutes): 2 h after login a reload keeps the session, 13 h ends it
+    const ageSession = (h) => H.page.evaluate((hrs) => { const s = JSON.parse(localStorage.getItem("bloom_os_hs"));
+      s.loginTs = Date.now() - hrs * 3600000; localStorage.setItem("bloom_os_hs", JSON.stringify(s)); }, h);
+    await ageSession(2);
+    await H.page.reload(); await ready(H.page, "handover.html");
+    ok(await waitFor(() => visible(H.page, "#main-app")), "session: handover still signed in 2 hours after login (limit is 12 h)");
+    await ageSession(12 - 6 / 3600);   // 6 seconds left on the 12-hour clock
+    await H.page.reload(); await ready(H.page, "handover.html");
+    ok(await visible(H.page, "#main-app"), "session: handover still signed in just before 12 hours");
+    ok(await waitFor(async () => !(await visible(H.page, "#main-app")) && !(await ls(H.page)).bloom_os_hs, 20000), "session: handover session ends at 12 hours");
+    await H.page.fill("#username-input", "staff1");
+    await H.page.fill("#passcode-input", "3333");
+    await H.page.click("#unlock-btn");
+    await waitFor(() => visible(H.page, "#main-app"));
+    await spySwal(H.page);
+    // 3. Genuine deactivation (confirmed server read) still blocks
+    await db.doc("users/u_staff").update({status: "inactive"});
+    ok(await waitFor(async () => (await swalTitles(H.page)).includes("Account Deactivated")), "session: a really deactivated handover user gets 'Account Deactivated'");
+    ok(await waitFor(async () => !(await visible(H.page, "#main-app"))), "session: the deactivated handover user is signed out");
+    await db.doc("users/u_staff").update({status: "active"});
+    ok(H.errors.length === 0, "session: no handover page errors " + H.errors.join(" | "));
+    await H.ctx.close();
+
+    // Admin (os.mgr): disconnect + failed refresh, reload while Firestore is unreachable, then a disabled account
+    const A = await newPage(browser);
+    await fastWatch(A.ctx);
+    const aLog = consoleOf(A.page);
+    await A.page.goto(ORIGIN + "admin.html");
+    await ready(A.page, "admin.html");
+    await A.page.fill("#login-username", "os.mgr"); await A.page.fill("#login-passcode", "2222");
+    await A.page.click("#btn-login");
+    const appOn = () => A.page.evaluate(() => document.getElementById("view-app").classList.contains("active"));
+    ok(await waitFor(appOn), "session: admin signed in (os.mgr)");
+    await A.ctx.setOffline(true);
+    await A.page.waitForTimeout(5000);
+    await A.ctx.setOffline(false);
+    await A.page.route(/securetoken|identitytoolkit/, (r) => r.abort("internetdisconnected"));
+    await A.page.waitForTimeout(5000);
+    await A.page.unroute(/securetoken|identitytoolkit/);
+    await A.page.waitForTimeout(2500);
+    ok(await appOn() && !!(await ls(A.page)).bloom_os_ms && aLog.some((t) => /token refresh skipped \(transient\)/.test(t)) && !aLog.some((t) => /session ended by the server/.test(t)),
+      "session: admin stays signed in through a network drop and failed token refreshes");
+    // Reload while Firestore can't be reached → session kept (refresh persistence)
+    await A.page.route(/127\.0\.0\.1:8080/, (r) => r.abort("internetdisconnected"));
+    await A.page.reload();
+    ok(await waitFor(appOn, 45000) && !!(await ls(A.page)).bloom_os_ms, "session: admin reload with Firestore unreachable keeps the session");
+    await A.page.unroute(/127\.0\.0\.1:8080/);
+    await A.page.reload();
+    ok(await waitFor(appOn, 30000), "session: admin normal reload restores the session");
+    // Genuinely disabled account → session ends on the next check
+    const uid = await A.page.evaluate(async () => { const m = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"); return m.getAuth().currentUser.uid; });
+    await admin.auth().updateUser(uid, {disabled: true});
+    ok(await waitFor(async () => !(await appOn()), 20000), "session: a disabled admin account is signed out");
+    ok(!(await ls(A.page)).bloom_os_ms, "session: the disabled admin's stored session is cleared");
+    await admin.auth().updateUser(uid, {disabled: false});
+    await A.ctx.close();
+  }
+
+  // ---------------- PR 35: Payout trips — presets, search, pagination, bulk ----------------
+  {
+    const pad = (n) => String(n).padStart(2, "0");
+    const lymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const now = new Date(), y = now.getFullYear(), mo = now.getMonth(), dd = now.getDate();
+    const today = lymd(now), yest = lymd(new Date(y, mo, dd - 1));
+    const back = (now.getDay() + 1) % 7;
+    const EXPECT = {today: [today, today], yesterday: [yest, yest],
+      week: [lymd(new Date(y, mo, dd - back)), lymd(new Date(y, mo, dd - back + 6))],
+      month: [lymd(new Date(y, mo, 1)), lymd(new Date(y, mo + 1, 0))],
+      cycle: [lymd(new Date(y, mo - 1, 25)), lymd(new Date(y, mo, 24))]};
+    const T = admin.firestore.Timestamp.now();
+    const prevMatrix = (await db.doc("config/shippingMatrix").get()).data() || null;
+    const inactive = [];
+    for (const d of (await db.collection("deliveryAreas").get()).docs) if (d.data().isActive !== false) { inactive.push(d.id); await d.ref.set({isActive: false}, {merge: true}); }
+    await db.doc("deliveryAreas/BK1").set({areaId: "BK1", name: "Bulk One", selfFee: 30, isActive: true, sortOrder: 1});
+    await db.doc("deliveryAreas/BK2").set({areaId: "BK2", name: "Bulk Two", selfFee: 40, isActive: true, sortOrder: 2});
+    // Price history: 100 until yesterday, 120 from today (PR 34 dated versions)
+    await db.doc("shipping_matrix_versions/bk_base").set({effective_from: "2000-01-01", matrix: {BK1: {BK2: 100}, BK2: {BK1: 100}}, selfFees: {BK1: 30, BK2: 40}, kind: "baseline", created_ms: 1, undone: false});
+    await db.doc("shipping_matrix_versions/bk_new").set({effective_from: today, matrix: {BK1: {BK2: 120}, BK2: {BK1: 120}}, selfFees: {BK1: 30, BK2: 40}, kind: "route", created_ms: 2, undone: false});
+    await db.doc("config/shippingMatrix").set({matrix: {BK1: {BK2: 120}, BK2: {BK1: 120}}});
+    await db.doc("agents/DRV12").set({agent_id: "DRV12", name: "Driver Twelve", store_id: "Online", status: "active"});
+    await db.doc("agents/DRV13").set({agent_id: "DRV13", name: "Driver Thirteen", store_id: "Online", status: "active"});
+    const TRIPS = [["260190001", yest], ["260190002", yest], ["260190003", today], ["260190004", today]];
+    for (const [id, day] of TRIPS) {
+      await db.doc(`delivery_confirm/${id}_${day}`).set({order_id: id, agent_id: "DRV12", store_id: "Online", status: "Delivered", amount_collected: 100, confirm_ts: T});
+      await db.doc(`handover_log/${id}_${day}`).set({order_id: id, agent_id: "DRV12", store_id: "Online", status: "Delivered", zone_name: "Z", handover_ts: T});
+    }
+    // 520 delivered + already-recorded trips (10 EGP each) for DRV13 → total 5,200
+    const BIG = 520;
+    for (let s = 0; s < BIG; s += 250) {
+      const b = db.batch();
+      for (let k = s; k < Math.min(BIG, s + 250); k++) {
+        const id = String(260195000 + k), key = `${id}_${yest}`;
+        b.set(db.doc(`delivery_confirm/${key}`), {order_id: id, agent_id: "DRV13", store_id: "Online", status: k % 10 === 0 ? "Partially Delivered" : "Delivered", confirm_ts: T});
+        b.set(db.doc(`agent_payout/DRV13_${key}`), {agent_id: "DRV13", doc_key: key, order_id: id, date: yest, zone_name: "", order_total: 0,
+          from_zone: "BK1", to_zone: "BK2", base_fee: 10, extra_fees: 0, shipping_fee: 10, saved_by: "seed", saved_at: T, store_id: "Online"});
+      }
+      await b.commit();
+    }
+    const payout = async (drv, id, day) => (await db.doc(`agent_payout/${drv}_${id}_${day}`).get()).data() || null;
+    const auditOf = async (user, action) => (await db.collection("audit_log").where("actor_username", "==", user).get()).docs.map((d) => d.data()).filter((a) => a.action === action);
+
+    const openPayout = async (user, pass) => {
+      const P = await newPage(browser);
+      await P.page.goto(ORIGIN + "admin.html");
+      await ready(P.page, "admin.html");
+      await P.page.fill("#login-username", user); await P.page.fill("#login-passcode", pass);
+      await P.page.click("#btn-login");
+      await waitFor(() => P.page.evaluate(() => document.getElementById("view-app").classList.contains("active")));
+      await P.page.evaluate(() => { location.hash = "#/payout"; });
+      await waitFor(() => P.page.evaluate(() => [...document.querySelectorAll("#payout-driver-select option")].some((o) => o.value === "DRV13")));
+      return P;
+    };
+    const rows = (pg) => pg.evaluate(() => [...document.querySelectorAll("#payout-body tr .mono")].map((e) => e.textContent.trim()));
+    const load = async (pg, drv, from, to, n, ms = 30000) => {
+      await pg.selectOption("#payout-driver-select", drv);
+      await pg.fill("#payout-date-from", from); await pg.fill("#payout-date-to", to);
+      await pg.evaluate(() => { document.getElementById("payout-body").innerHTML = ""; });
+      await pg.click("#btn-payout-load");
+      const okN = await waitFor(async () => (await rows(pg)).length === n && await pg.evaluate(() => /Total Shipping Fees/.test(document.getElementById("payout-total-row").textContent)), ms);
+      await pg.waitForTimeout(300);
+      return okN;
+    };
+    const modalOpen = (pg) => pg.evaluate(() => document.getElementById("modal-payout-bulk").classList.contains("show"));
+    const modalText = (pg) => pg.evaluate(() => document.getElementById("payout-bulk-title").textContent + " | " + document.getElementById("payout-bulk-body").innerText);
+    const selectAll = (pg) => pg.evaluate(() => { const a = document.getElementById("payout-sel-all"); a.checked = true; a.dispatchEvent(new Event("change", {bubbles: true})); });
+    const selectIds = (pg, ids) => pg.evaluate((list) => {
+      document.querySelectorAll("#payout-body .payout-sel").forEach((cb) => {
+        if (list.some((id) => cb.dataset.key.startsWith(id + "_"))) { cb.checked = true; cb.dispatchEvent(new Event("change", {bubbles: true})); }
+      });
+    }, ids);
+
+    // ── Branch Manager ──
+    const M = await openPayout("os.mgr", "2222");
+    const pg = M.page;
+    // A) Presets: each one fills the expected dates
+    for (const [name, [f, t]] of Object.entries(EXPECT)) {
+      await pg.click(`#payout-presets [data-preset="${name}"]`);
+      const got = await pg.evaluate(() => [document.getElementById("payout-date-from").value, document.getElementById("payout-date-to").value]);
+      ok(got[0] === f && got[1] === t, `presets: ${name} → ${f} … ${t} (got ${got.join(" … ")})`);
+    }
+    ok(await pg.evaluate(() => document.querySelector('#payout-presets .pay-preset.active').dataset.preset === "cycle"), "presets: the chosen preset is highlighted");
+    // With a driver selected a preset loads straight away
+    await pg.selectOption("#payout-driver-select", "DRV12");
+    await pg.click('#payout-presets [data-preset="today"]');
+    ok(await waitFor(async () => JSON.stringify((await rows(pg)).sort()) === JSON.stringify(["260190003", "260190004"])), "presets: Today loads only today's trips");
+    await pg.click('#payout-presets [data-preset="yesterday"]');
+    ok(await waitFor(async () => JSON.stringify((await rows(pg)).sort()) === JSON.stringify(["260190001", "260190002"])), "presets: Yesterday loads only yesterday's trips");
+    await pg.click('#payout-presets [data-preset="month"]');
+    const monthHas = TRIPS.filter(([, d]) => d >= EXPECT.month[0]).length;
+    ok(await waitFor(async () => (await rows(pg)).length === monthHas), `presets: This Month loads ${monthHas} trip(s)`);
+    await pg.click('#payout-presets [data-preset="week"]');
+    const weekHas = TRIPS.filter(([, d]) => d >= EXPECT.week[0] && d <= EXPECT.week[1]).length;
+    ok(await waitFor(async () => (await rows(pg)).length === weekHas), `presets: This Week loads ${weekHas} trip(s)`);
+    await pg.click('#payout-presets [data-preset="cycle"]');
+    const cycleHas = TRIPS.filter(([, d]) => d >= EXPECT.cycle[0] && d <= EXPECT.cycle[1]).length;
+    ok(await waitFor(async () => (await rows(pg)).length === cycleHas), `presets: Bloom Cycle loads ${cycleHas} trip(s)`);
+
+    // B) Order ID search
+    ok(await load(pg, "DRV12", yest, today, 4), "search: 4 trips loaded");
+    await pg.fill("#payout-search", "260190003");
+    ok(await waitFor(async () => JSON.stringify(await rows(pg)) === '["260190003"]'), "search: Order ID filters to one row");
+    await pg.fill("#payout-search", "#B260190002");
+    ok(await waitFor(async () => JSON.stringify(await rows(pg)) === '["260190002"]'), "search: works with the #B prefix");
+    await pg.fill("#payout-search", "999999");
+    ok(await waitFor(() => pg.evaluate(() => /No order matches/.test(document.getElementById("payout-body").textContent))), "search: no match shows a clear message");
+    await pg.fill("#payout-search", "");
+    ok(await waitFor(async () => (await rows(pg)).length === 4), "search: clearing shows every trip again");
+
+    // D) Bulk Update as Branch Manager: pick zones; price follows each trip's date
+    await selectAll(pg);
+    ok(await pg.evaluate(() => document.getElementById("payout-sel-count").textContent === "4 selected" && document.getElementById("payout-bulk-bar").classList.contains("show")), "bulk: Select All shows the count (4 selected)");
+    await pg.selectOption("#payout-bulk-from", "BK1"); await pg.selectOption("#payout-bulk-to", "BK2");
+    await pg.click("#btn-payout-bulk-update");
+    ok(await waitFor(() => modalOpen(pg)), "bulk: Update asks for confirmation first");
+    let mt = await modalText(pg);
+    ok(/Bulk Update 4 trip/.test(mt) && /440\.00 EGP/.test(mt), "bulk: dialog shows the exact count and new total (2×100 + 2×120 = 440) " + mt.slice(0, 160).replace(/\n/g, " "));
+    await pg.click("#payout-bulk-cancel");
+    await pg.waitForTimeout(500);
+    ok(!(await payout("DRV12", "260190001", yest)), "bulk: Cancel saves nothing");
+    await pg.click("#btn-payout-bulk-update");
+    await waitFor(() => modalOpen(pg));
+    await pg.click("#payout-bulk-ok");
+    ok(await waitFor(async () => ((await payout("DRV12", "260190004", today)) || {}).base_fee === 120), "bulk: today's trips saved at today's price (120)");
+    const p1 = await payout("DRV12", "260190001", yest);
+    ok(p1 && p1.base_fee === 100 && p1.shipping_fee === 100 && p1.from_zone === "BK1" && p1.to_zone === "BK2" && p1.saved_by === "os.mgr" && p1.store_id === "Online",
+      "bulk: yesterday's trips saved at yesterday's price (100), same record shape as Save");
+    ok(await waitFor(() => pg.evaluate(() => /Total Shipping Fees: 440\.00 EGP/.test(document.getElementById("payout-total-row").textContent))), "bulk: total updates to 440");
+    ok((await auditOf("os.mgr", "payout_bulk_update")).some((a) => /"count":4/.test(a.details)), "bulk: Update written to the audit log");
+    // Bulk Clear one trip as Branch Manager
+    await selectIds(pg, ["260190001"]);
+    await pg.click("#btn-payout-bulk-clear");
+    ok(await waitFor(() => modalOpen(pg)), "clear: confirmation dialog opens");
+    mt = await modalText(pg);
+    ok(/Bulk Clear 1 recorded trip/.test(mt) && /100\.00 EGP/.test(mt) && /⚠️/.test(mt), "clear: warning shows count and amount " + mt.slice(0, 140).replace(/\n/g, " "));
+    await pg.click("#payout-bulk-ok");
+    ok(await waitFor(async () => !(await payout("DRV12", "260190001", yest))), "clear: the recorded trip is removed");
+    ok(!!(await db.doc(`delivery_confirm/260190001_${yest}`).get()).exists && !!(await payout("DRV12", "260190002", yest)), "clear: delivered order and other trips untouched");
+    ok((await auditOf("os.mgr", "payout_bulk_clear")).some((a) => /"count":1/.test(a.details)), "clear: Clear written to the audit log");
+
+    // C) More than 500 orders: pagination, nothing capped, totals cover all
+    await pg.fill("#payout-search", "");
+    ok(await load(pg, "DRV13", yest, yest, 50, 120000), "pages: 520 trips load, first page shows 50 rows");
+    let info = await pg.evaluate(() => document.getElementById("payout-page-info").textContent);
+    ok(/1–50 of 520/.test(info) && /Page 1 of 11/.test(info), "pages: pager says 1–50 of 520, 11 pages (" + info + ")");
+    ok(await pg.evaluate(() => /Total Shipping Fees: 5200\.00 EGP · 520 order\(s\), 520 saved/.test(document.getElementById("payout-total-row").textContent)), "pages: total covers all 520 orders (5,200 EGP), not just the page");
+    await pg.click("#payout-next");
+    info = await pg.evaluate(() => document.getElementById("payout-page-info").textContent);
+    ok(/51–100 of 520/.test(info) && (await rows(pg)).length === 50, "pages: Next shows 51–100");
+    await pg.selectOption("#payout-page-size", "100");
+    ok((await rows(pg)).length === 100 && /1–100 of 520/.test(await pg.evaluate(() => document.getElementById("payout-page-info").textContent)), "pages: 100 per page");
+    for (let k = 0; k < 5; k++) await pg.click("#payout-next");
+    ok((await rows(pg)).length === 20 && await pg.evaluate(() => document.getElementById("payout-next").disabled), "pages: last page has the remaining 20, Next disabled");
+    await pg.fill("#payout-search", "260195519");
+    ok(await waitFor(async () => JSON.stringify(await rows(pg)) === '["260195519"]'), "pages: search finds an order on a later page");
+    await pg.fill("#payout-search", "");
+    await selectAll(pg);
+    ok(await pg.evaluate(() => document.getElementById("payout-sel-count").textContent === "520 selected"), "pages: Select All covers every page (520 selected)");
+    await pg.click("#btn-payout-sel-none");
+    ok(M.errors.length === 0, "payout: no page errors for the manager " + M.errors.join(" | "));
+    await M.ctx.close();
+
+    // ── Data Entry: same tools under the rules ──
+    const D = await openPayout("cs.agent", "515151");
+    const dp = D.page;
+    ok(await load(dp, "DRV12", yest, today, 4), "data entry: trips load");
+    await selectAll(dp);
+    await dp.selectOption("#payout-bulk-from", "BK2"); await dp.selectOption("#payout-bulk-to", "BK1");
+    await dp.fill("#payout-bulk-extra", "5");
+    await dp.click("#btn-payout-bulk-update");
+    ok(await waitFor(() => modalOpen(dp)) && /Bulk Update 4 trip/.test(await modalText(dp)) && /460\.00 EGP/.test(await modalText(dp)), "data entry: Bulk Update dialog shows 4 trips → 460 EGP");
+    await dp.click("#payout-bulk-ok");
+    ok(await waitFor(async () => ((await payout("DRV12", "260190001", yest)) || {}).shipping_fee === 105), "data entry: cleared trip recorded again at yesterday's price + extra (105)");
+    const d3 = await payout("DRV12", "260190003", today);
+    ok(d3 && d3.shipping_fee === 125 && d3.extra_fees === 5 && d3.from_zone === "BK2" && d3.saved_by === "cs.agent", "data entry: today's trip re-saved at 120 + 5 = 125");
+    ok((await auditOf("cs.agent", "payout_bulk_update")).length === 1, "data entry: Update audit entry");
+    await selectAll(dp);
+    await dp.click("#btn-payout-bulk-clear");
+    ok(await waitFor(() => modalOpen(dp)) && /Bulk Clear 4 recorded trip/.test(await modalText(dp)), "data entry: Bulk Clear dialog shows 4 trips");
+    await dp.click("#payout-bulk-ok");
+    ok(await waitFor(async () => { for (const [id, day] of TRIPS) if (await payout("DRV12", id, day)) return false; return true; }), "data entry: Bulk Clear removes the 4 recorded trips (rules allow)");
+    ok((await auditOf("cs.agent", "payout_bulk_clear")).some((a) => /"count":4/.test(a.details)), "data entry: Clear audit entry");
+    ok(await waitFor(() => dp.evaluate(() => /Total Shipping Fees: 0\.00 EGP/.test(document.getElementById("payout-total-row").textContent))), "data entry: total back to 0");
+    ok(D.errors.length === 0, "payout: no page errors for Data Entry " + D.errors.join(" | "));
+    await D.ctx.close();
+
+    // Clean up
+    for (const id of ["bk_base", "bk_new"]) await db.doc(`shipping_matrix_versions/${id}`).delete();
+    for (const id of ["BK1", "BK2"]) await db.doc(`deliveryAreas/${id}`).delete();
+    for (const id of inactive) await db.doc(`deliveryAreas/${id}`).set({isActive: true}, {merge: true});
+    if (prevMatrix) await db.doc("config/shippingMatrix").set(prevMatrix); else await db.doc("config/shippingMatrix").delete();
+    for (const [id, day] of TRIPS) { await db.doc(`delivery_confirm/${id}_${day}`).delete(); await db.doc(`handover_log/${id}_${day}`).delete(); }
+    for (let s = 0; s < BIG; s += 250) {
+      const b = db.batch();
+      for (let k = s; k < Math.min(BIG, s + 250); k++) { const key = `${260195000 + k}_${yest}`; b.delete(db.doc(`delivery_confirm/${key}`)); b.delete(db.doc(`agent_payout/DRV13_${key}`)); }
+      await b.commit();
+    }
   }
 
   // ---------------- PR 31: handover Submit never hangs ----------------
