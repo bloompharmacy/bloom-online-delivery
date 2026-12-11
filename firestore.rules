@@ -145,8 +145,9 @@ service cloud.firestore {
     match /agent_payout/{id} {
       allow read: if isManager() || isDataEntry();
       allow create, update, delete: if isManager();
-      // Data entry records and re-saves trips (Payout Matrix tab: from/to +
-      // extra fees). Deleting a trip and editing matrix prices stay with managers.
+      // Data entry records, re-saves and clears trips (Payout Matrix tab: from/to +
+      // extra fees, Bulk Update / Bulk Clear, PR 35). Matrix prices stay with managers.
+      allow delete: if isDataEntry() && resource.data.get('store_id', 'Online') == 'Online';
       allow create, update: if isDataEntry()
                     && request.resource.data.keys().hasOnly(['agent_id', 'doc_key', 'order_id', 'date', 'zone_name',
                          'order_total', 'from_zone', 'to_zone', 'base_fee', 'extra_fees', 'shipping_fee',

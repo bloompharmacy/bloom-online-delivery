@@ -228,6 +228,22 @@
     .b-approved { background:var(--success-bg); color:#065f46; }
     .b-rejected { background:var(--error-bg); color:#991b1b; }
 
+    /* Payout Matrix · trips toolbar, pager, bulk bar (PR 35) */
+    .pay-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; padding-top:12px; border-top:1px solid var(--border); }
+    .pay-presets { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+    .pay-presets .lbl { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); margin-right:2px; }
+    .pay-preset { padding:5px 10px; font-size:12px; border:1.5px solid var(--border); background:var(--surface); border-radius:999px; cursor:pointer; font-family:var(--font-head); font-weight:600; color:var(--text); }
+    .pay-preset:hover { border-color:var(--bloom-dark); color:var(--bloom); }
+    .pay-preset.active { background:var(--bloom); border-color:var(--bloom); color:#fff; }
+    .pay-search { margin-left:auto; min-width:200px; }
+    .pay-bulk { display:none; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 12px; margin:0 0 10px; border:1.5px solid #c7d2fe; background:#eef2ff; border-radius:10px; font-size:13px; }
+    .pay-bulk.show { display:flex; }
+    .pay-bulk .filter-input { min-width:120px; }
+    .pay-pager { display:flex; gap:8px; align-items:center; justify-content:flex-end; flex-wrap:wrap; padding:10px 4px 0; font-size:12.5px; color:var(--muted); }
+    .pay-pager select { width:auto; }
+    #payout-table td.sel, #payout-table th.sel { width:34px; text-align:center; }
+    #payout-table input.payout-sel, #payout-sel-all { width:16px; height:16px; accent-color:var(--bloom); cursor:pointer; }
+
     /* Payout Matrix · price editor (managers only) */
     .mx-subnav { display:flex; gap:6px; margin-bottom:14px; border-bottom:1px solid var(--border); }
     .mx-subtab { background:transparent; border:none; border-bottom:2.5px solid transparent; padding:9px 14px; font-family:var(--font-head); font-weight:600; font-size:13px; color:var(--muted); cursor:pointer; margin-bottom:-1px; }
@@ -1086,12 +1102,33 @@
             <button class="btn btn-primary btn-sm" id="btn-payout-load">Load Delivered Orders (incl. partial)</button>
             <button class="btn btn-success btn-sm" id="btn-payout-save-all" style="display:none;">💾 Save All Changes</button>
           </div>
+          <div class="pay-tools">
+            <div class="pay-presets" id="payout-presets">
+              <span class="lbl">Quick</span>
+              <button type="button" class="pay-preset" data-preset="today">Today</button>
+              <button type="button" class="pay-preset" data-preset="yesterday">Yesterday</button>
+              <button type="button" class="pay-preset" data-preset="week">This Week</button>
+              <button type="button" class="pay-preset" data-preset="month">This Month</button>
+              <button type="button" class="pay-preset" data-preset="cycle" title="25th of the previous month → 24th of this month">Bloom Cycle</button>
+            </div>
+            <input type="search" id="payout-search" class="filter-input pay-search" placeholder="Search Order ID…" autocomplete="off">
+          </div>
         </div>
         <div id="payout-status" style="padding:8px 0;font-size:13px;color:var(--muted);"></div>
+        <div class="pay-bulk" id="payout-bulk-bar">
+          <b id="payout-sel-count">0 selected</b>
+          <select id="payout-bulk-from" class="filter-input" title="From zone"><option value="">From (keep)</option></select>
+          <select id="payout-bulk-to" class="filter-input" title="To zone"><option value="">To (keep)</option></select>
+          <input type="number" id="payout-bulk-extra" class="filter-input" min="0" step="0.01" placeholder="Extra fee (keep)" style="width:130px">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-payout-bulk-update">Bulk Update</button>
+          <button type="button" class="btn btn-danger btn-sm" id="btn-payout-bulk-clear">Bulk Clear</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-payout-sel-none">Clear selection</button>
+        </div>
         <div class="table-wrap"><div class="table-scroll">
           <table class="data" id="payout-table">
             <thead>
               <tr>
+                <th class="sel"><input type="checkbox" id="payout-sel-all" title="Select all matching orders (all pages)" aria-label="Select all"></th>
                 <th>Order ID</th>
                 <th>Date</th>
                 <th>Order Total</th>
@@ -1104,10 +1141,16 @@
               </tr>
             </thead>
             <tbody id="payout-body">
-              <tr><td colspan="9" class="empty-state">Select a driver and click Load</td></tr>
+              <tr><td colspan="10" class="empty-state">Select a driver and click Load</td></tr>
             </tbody>
           </table>
         </div></div>
+        <div class="pay-pager" id="payout-pager" style="display:none">
+          <span id="payout-page-info"></span>
+          <button type="button" class="btn btn-outline btn-sm" id="payout-prev">‹ Prev</button>
+          <button type="button" class="btn btn-outline btn-sm" id="payout-next">Next ›</button>
+          <select id="payout-page-size" class="filter-input"><option value="50">50 / page</option><option value="100">100 / page</option><option value="200">200 / page</option></select>
+        </div>
         <div id="payout-total-row" style="display:none;padding:12px 4px;font-weight:700;font-size:14px;text-align:right;"></div>
         </div><!-- /payout-sub-trips -->
 
@@ -1214,6 +1257,13 @@
 </div>
 
 <!-- MODALS -->
+<div class="modal-back" id="modal-payout-bulk">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-head"><div class="modal-title" id="payout-bulk-title">Confirm</div><button class="modal-close" data-close="modal-payout-bulk">&times;</button></div>
+    <div class="modal-body" id="payout-bulk-body"></div>
+    <div class="modal-foot"><button class="btn btn-outline btn-sm" id="payout-bulk-cancel" data-close="modal-payout-bulk">Cancel</button><button class="btn btn-primary btn-sm" id="payout-bulk-ok">Confirm</button></div>
+  </div>
+</div>
 <div class="modal-back" id="modal-mx-confirm">
   <div class="modal" style="max-width:620px">
     <div class="modal-head"><div class="modal-title" id="mx-confirm-title">Confirm</div><button class="modal-close" data-close="modal-mx-confirm">&times;</button></div>
@@ -1842,21 +1892,37 @@ async function handleForgotPasscode() {
    on an interval; the first refresh after revoke throws → we log the user out.
    Since Step 6a every session is a real Auth user, so it runs for all of them.
    ============================================================================ */
-const REVOKE_CHECK_MS = 120000; // 2 min — how fast a server-side revoke is caught
+const REVOKE_CHECK_MS = Number(window.__bloomRevokeCheckMs) || 120000; // 2 min (test hook)
+// PR 35: only these refresh errors end the session (account disabled, tokens
+// revoked, user deleted). Network errors after sleep / a dropped connection are
+// transient: stay signed in, retry on the next tick.
+const AUTH_SESSION_DEAD = ['auth/user-disabled', 'auth/user-token-expired', 'auth/user-not-found', 'auth/invalid-user-token'];
 let _revokeWatch = null;
+let _authCheckBusy = false;
+async function checkAuthSession() {
+  const u = auth.currentUser;
+  if (!u || u.isAnonymous || _authCheckBusy || !session) return;
+  _authCheckBusy = true;
+  try {
+    await u.getIdToken(true); // silent refresh; throws if revoked / disabled / offline
+  } catch (e) {
+    const code = (e && e.code) || '';
+    if (AUTH_SESSION_DEAD.includes(code)) {
+      console.warn('[revoke-watch] session ended by the server:', code);
+      await forceRevokeLogout();
+    } else {
+      console.info('[revoke-watch] token refresh skipped (transient):', code || e);
+    }
+  } finally { _authCheckBusy = false; }
+}
 function startRevokeWatch() {
   stopRevokeWatch();
-  _revokeWatch = setInterval(async () => {
-    const u = auth.currentUser;
-    if (!u || u.isAnonymous) return;
-    try {
-      await u.getIdToken(true); // forces refresh → throws if revoked / disabled
-    } catch (e) {
-      console.warn('[revoke-watch] token refresh failed → forcing logout:', e?.code);
-      await forceRevokeLogout();
-    }
-  }, REVOKE_CHECK_MS);
+  _revokeWatch = setInterval(checkAuthSession, REVOKE_CHECK_MS);
 }
+window.addEventListener('online', () => { if (_revokeWatch) checkAuthSession(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && _revokeWatch) checkAuthSession();
+});
 function stopRevokeWatch() {
   if (_revokeWatch) { clearInterval(_revokeWatch); _revokeWatch = null; }
 }
@@ -6326,6 +6392,258 @@ async function mxRecalcApply(changes, from, to) {
   }
 }
 
+/* ===================== Payout · trips toolbar (PR 35) =====================
+ * Date presets, Order ID search, pagination, row selection, Bulk Update and
+ * Bulk Clear. Managers and Data Entry. Every matching order in the range is
+ * loaded (paged reads, no cap) and totals always cover all of them; only the
+ * table display is paginated. Bulk writes use the same /agent_payout shape as
+ * the per-row Save (firestore.rules), price by the trip's date (PR 34
+ * versions) and are written to the audit log. */
+let _payoutSel      = new Set();   // selected docKeys (across pages)
+let _payoutPage     = 0;
+let _payoutPageSize = 50;
+let _payoutSearch   = '';
+let _payoutBulkOk   = null;
+let _payoutLoadSeq  = 0;
+
+/** Run fn over items with at most `n` in flight; results keep input order. */
+async function mapLimit(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
+
+function payoutVisibleIdx() {
+  const q = _payoutSearch.trim().toLowerCase().replace(/^#?b?/, '');
+  const out = [];
+  _payoutRows.forEach((r, i) => { if (!q || String(r.order_id).toLowerCase().includes(q)) out.push(i); });
+  return out;
+}
+function renderPayoutPager(count, pages) {
+  const pg = $('#payout-pager');
+  if (!pg) return;
+  pg.style.display = count > 0 ? '' : 'none';
+  const from = count ? _payoutPage * _payoutPageSize + 1 : 0;
+  const to = Math.min(count, (_payoutPage + 1) * _payoutPageSize);
+  $('#payout-page-info').textContent = 'Showing ' + from + '–' + to + ' of ' + count +
+    (_payoutSearch ? ' matching' : '') + ' · Page ' + (_payoutPage + 1) + ' of ' + pages;
+  $('#payout-prev').disabled = _payoutPage <= 0;
+  $('#payout-next').disabled = _payoutPage >= pages - 1;
+}
+function refreshPayoutBulkBar() {
+  const keys = new Set(_payoutRows.map(r => r.docKey));
+  _payoutSel = new Set([..._payoutSel].filter(k => keys.has(k)));
+  const n = _payoutSel.size;
+  $('#payout-bulk-bar').classList.toggle('show', n > 0);
+  $('#payout-sel-count').textContent = n + ' selected';
+  const shown = payoutVisibleIdx();
+  const all = $('#payout-sel-all');
+  all.checked = shown.length > 0 && shown.every(i => _payoutSel.has(_payoutRows[i].docKey));
+  all.indeterminate = !all.checked && shown.some(i => _payoutSel.has(_payoutRows[i].docKey));
+}
+function fillPayoutBulkZones() {
+  const opts = _payoutAreas.map(a => '<option value="' + escapeHtml(a.areaId) + '">' + escapeHtml(a.name) + '</option>').join('');
+  $('#payout-bulk-from').innerHTML = '<option value="">From (keep)</option>' + opts;
+  $('#payout-bulk-to').innerHTML   = '<option value="">To (keep)</option>' + opts;
+}
+
+/** Local calendar ranges. Week = Saturday → Friday (Egypt). Bloom Cycle = the
+ *  25th of the previous month → the 24th of the current month. */
+function payoutPresetRange(name) {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const day = (yy, mm, dd) => localDateStr(new Date(yy, mm, dd));
+  switch (name) {
+    case 'today':     return [day(y, m, d), day(y, m, d)];
+    case 'yesterday': return [day(y, m, d - 1), day(y, m, d - 1)];
+    case 'week': {    const back = (now.getDay() + 1) % 7;   // days since Saturday
+                      return [day(y, m, d - back), day(y, m, d - back + 6)]; }
+    case 'month':     return [day(y, m, 1), day(y, m + 1, 0)];
+    case 'cycle':     return [day(y, m - 1, 25), day(y, m, 24)];
+  }
+  return null;
+}
+
+function wirePayoutTrips() {
+  if ($('#payout-presets').dataset.wired) return;
+  $('#payout-presets').dataset.wired = '1';
+  $('#payout-presets').addEventListener('click', (e) => {
+    const b = e.target.closest('.pay-preset'); if (!b) return;
+    const r = payoutPresetRange(b.dataset.preset); if (!r) return;
+    $('#payout-date-from').value = r[0];
+    $('#payout-date-to').value = r[1];
+    document.querySelectorAll('#payout-presets .pay-preset').forEach(x => x.classList.toggle('active', x === b));
+    if ($('#payout-driver-select').value) loadPayoutOrders();
+    else showToast('Dates set — select a driver to load', 'info');
+  });
+  ['#payout-date-from', '#payout-date-to'].forEach(sel => $(sel).addEventListener('input', () =>
+    document.querySelectorAll('#payout-presets .pay-preset').forEach(x => x.classList.remove('active'))));
+  $('#payout-search').addEventListener('input', () => {
+    _payoutSearch = $('#payout-search').value || '';
+    _payoutPage = 0;
+    if (_payoutRows.length) renderPayoutTable();
+  });
+  $('#payout-prev').addEventListener('click', () => { if (_payoutPage > 0) { _payoutPage--; renderPayoutTable(); } });
+  $('#payout-next').addEventListener('click', () => { _payoutPage++; renderPayoutTable(); });
+  $('#payout-page-size').addEventListener('change', () => {
+    _payoutPageSize = parseInt($('#payout-page-size').value, 10) || 50; _payoutPage = 0; renderPayoutTable();
+  });
+  $('#payout-body').addEventListener('change', (e) => {
+    const cb = e.target.closest('.payout-sel'); if (!cb) return;
+    if (cb.checked) _payoutSel.add(cb.dataset.key); else _payoutSel.delete(cb.dataset.key);
+    refreshPayoutBulkBar();
+  });
+  $('#payout-sel-all').addEventListener('change', () => {
+    const on = $('#payout-sel-all').checked;
+    payoutVisibleIdx().forEach(i => { const k = _payoutRows[i].docKey; if (on) _payoutSel.add(k); else _payoutSel.delete(k); });
+    document.querySelectorAll('#payout-body .payout-sel').forEach(cb => { cb.checked = _payoutSel.has(cb.dataset.key); });
+    refreshPayoutBulkBar();
+  });
+  $('#btn-payout-sel-none').addEventListener('click', () => {
+    _payoutSel.clear();
+    document.querySelectorAll('#payout-body .payout-sel').forEach(cb => { cb.checked = false; });
+    refreshPayoutBulkBar();
+  });
+  $('#btn-payout-bulk-update').addEventListener('click', payoutBulkUpdatePreview);
+  $('#btn-payout-bulk-clear').addEventListener('click', payoutBulkClearPreview);
+  $('#payout-bulk-ok').addEventListener('click', async () => {
+    const fn = _payoutBulkOk; _payoutBulkOk = null;
+    closeModal('modal-payout-bulk');
+    if (fn) await fn();
+  });
+}
+function payoutBulkConfirm(title, html, okLabel, onOk, danger) {
+  $('#payout-bulk-title').textContent = title;
+  $('#payout-bulk-body').innerHTML = html;
+  const ok = $('#payout-bulk-ok');
+  ok.textContent = okLabel;
+  ok.className = 'btn btn-sm ' + (danger ? 'btn-danger' : 'btn-primary');
+  _payoutBulkOk = onOk;
+  openModal('modal-payout-bulk');
+}
+function payoutSelectedRows() {
+  return _payoutRows.map((r, idx) => ({ r, idx })).filter(x => _payoutSel.has(x.r.docKey));
+}
+function payoutTripDoc(row, s) {
+  return {
+    agent_id:     _payoutDriverId,
+    doc_key:      row.docKey,
+    order_id:     row.order_id,
+    date:         row.date,
+    zone_name:    row.zone_name || '',
+    order_total:  parseFloat(row.total) || 0,
+    from_zone:    s.from_zone,
+    to_zone:      s.to_zone,
+    base_fee:     s.base,
+    extra_fees:   s.extra,
+    shipping_fee: Math.round((s.base + s.extra) * 100) / 100,
+    saved_by:     session.username,
+    saved_at:     serverTimestamp(),
+    store_id:     'Online'
+  };
+}
+
+/* ── Bulk Update ── */
+function payoutBulkUpdatePreview() {
+  const sel = payoutSelectedRows();
+  if (!sel.length) { showToast('Select orders first', 'warning'); return; }
+  const from = $('#payout-bulk-from').value, to = $('#payout-bulk-to').value;
+  const extraRaw = ($('#payout-bulk-extra').value || '').trim();
+  const extraNew = extraRaw === '' ? null : parseFloat(extraRaw);
+  if (extraNew != null && (isNaN(extraNew) || extraNew < 0)) { showToast('Extra fee must be 0 or more', 'warning'); return; }
+  if (!from && !to && extraNew == null) { showToast('Choose From / To zones or an extra fee to apply', 'warning'); return; }
+  const plan = [], skipped = [];
+  sel.forEach(({ r, idx }) => {
+    const nf = from || r.from_zone, nt = to || r.to_zone;
+    if (!nf || !nt) { skipped.push(r.order_id + ' (no zones)'); return; }
+    const zonesChanged = nf !== r.from_zone || nt !== r.to_zone;
+    // Saved trip whose zones stay the same keeps its stored base fee; anything
+    // else is priced for the trip's own date (PR 34 effective-date versions).
+    const base = (r.saved && !r.dirty && !zonesChanged) ? (parseFloat(r.baseFee) || 0) : payoutPriceFor(nf, nt, r.date);
+    if (base == null) { skipped.push(r.order_id + ' (no price ' + nf + ' → ' + nt + ')'); return; }
+    const extra = extraNew != null ? extraNew : (parseFloat(r.extraFees) || 0);
+    plan.push({ r, idx, from_zone: nf, to_zone: nt, base, extra, before: r.saved ? (parseFloat(r.fee) || 0) : 0, after: base + extra });
+  });
+  if (!plan.length) { showToast('Nothing to update: ' + skipped.slice(0, 3).join(', '), 'warning', 6000); return; }
+  const before = plan.reduce((s, x) => s + x.before, 0), after = plan.reduce((s, x) => s + x.after, 0);
+  payoutBulkConfirm('Bulk Update ' + plan.length + ' trip(s)?',
+    '<p style="margin:0 0 10px">Saves <b>' + plan.length + '</b> trip(s) for <b>' + escapeHtml(_payoutDriverId) + '</b>' +
+    (from ? ' · From <b>' + escapeHtml(from) + '</b>' : '') + (to ? ' · To <b>' + escapeHtml(to) + '</b>' : '') +
+    (extraNew != null ? ' · Extra fee <b>' + extraNew.toFixed(2) + '</b>' : '') + '.</p>' +
+    '<p style="margin:0 0 10px">Recorded total for these trips: ' + before.toFixed(2) + ' EGP → <b>' + after.toFixed(2) + ' EGP</b>. Prices follow each trip\'s date.</p>' +
+    (skipped.length ? '<div class="mx-note" style="margin:0">' + skipped.length + ' selected order(s) are skipped: ' + escapeHtml(skipped.slice(0, 5).join(', ')) + (skipped.length > 5 ? '…' : '') + '</div>' : ''),
+    'Update ' + plan.length + ' trip(s)', () => payoutBulkUpdateApply(plan, { from, to, extra: extraNew, before, after }));
+}
+async function payoutBulkUpdateApply(plan, meta) {
+  showLoader('Saving ' + plan.length + ' trip(s)...');
+  let done = 0;
+  try {
+    for (let i = 0; i < plan.length; i += 400) {
+      const chunk = plan.slice(i, i + 400);
+      const batch = writeBatch(db);
+      chunk.forEach(x => batch.set(doc(db, 'agent_payout', _payoutDriverId + '_' + x.r.docKey), payoutTripDoc(x.r, x)));
+      await batch.commit();
+      chunk.forEach(x => {
+        Object.assign(x.r, { from_zone: x.from_zone, to_zone: x.to_zone, baseFee: x.base, extraFees: x.extra,
+          fee: x.base + x.extra, saved: true, dirty: false, savedDocId: _payoutDriverId + '_' + x.r.docKey });
+      });
+      done += chunk.length;
+    }
+    await logAudit('payout_bulk_update', 'agent_payout', _payoutDriverId,
+      { agent_id: _payoutDriverId, count: done, from: meta.from || null, to: meta.to || null, extra: meta.extra,
+        total_before: meta.before, total_after: meta.after, doc_keys: plan.slice(0, 50).map(x => x.r.docKey) });
+    hideLoader();
+    showToast('Updated ' + done + ' trip(s)', 'success');
+  } catch (e) {
+    hideLoader();
+    console.error('[payout] bulk update failed', e);
+    showToast('Bulk Update stopped after ' + done + ' trip(s): ' + (e && e.message || e), 'error', 6000);
+  }
+  _payoutSel.clear();
+  renderPayoutTable();
+}
+
+/* ── Bulk Clear (remove the recorded trip; the delivered order stays) ── */
+function payoutBulkClearPreview() {
+  const sel = payoutSelectedRows();
+  if (!sel.length) { showToast('Select orders first', 'warning'); return; }
+  const saved = sel.filter(x => x.r.saved);
+  if (!saved.length) { showToast('None of the selected orders has a recorded trip', 'info'); return; }
+  const total = saved.reduce((s, x) => s + (parseFloat(x.r.fee) || 0), 0);
+  payoutBulkConfirm('Bulk Clear ' + saved.length + ' recorded trip(s)?',
+    '<div class="mx-note" style="margin:0 0 10px">⚠️ This removes the recorded zones and fees (<b>' + total.toFixed(2) + ' EGP</b>) for <b>' +
+    saved.length + '</b> order(s) of <b>' + escapeHtml(_payoutDriverId) + '</b> from driver pay. The delivered orders themselves are not touched and can be recorded again.</div>' +
+    (saved.length < sel.length ? '<p class="mx-help" style="margin:0">' + (sel.length - saved.length) + ' selected order(s) have nothing recorded and are skipped.</p>' : ''),
+    'Clear ' + saved.length + ' trip(s)', () => payoutBulkClearApply(saved, total), true);
+}
+async function payoutBulkClearApply(saved, total) {
+  showLoader('Clearing ' + saved.length + ' trip(s)...');
+  let done = 0;
+  try {
+    for (let i = 0; i < saved.length; i += 400) {
+      const chunk = saved.slice(i, i + 400);
+      const batch = writeBatch(db);
+      chunk.forEach(x => batch.delete(doc(db, 'agent_payout', x.r.savedDocId || (_payoutDriverId + '_' + x.r.docKey))));
+      await batch.commit();
+      chunk.forEach(x => Object.assign(x.r, { saved: false, dirty: false, savedDocId: null, from_zone: '', to_zone: '',
+        baseFee: 0, extraFees: 0, fee: 0 }));
+      done += chunk.length;
+    }
+    await logAudit('payout_bulk_clear', 'agent_payout', _payoutDriverId,
+      { agent_id: _payoutDriverId, count: done, total_cleared: total, doc_keys: saved.slice(0, 50).map(x => x.r.docKey) });
+    hideLoader();
+    showToast('Cleared ' + done + ' recorded trip(s)', 'success');
+  } catch (e) {
+    hideLoader();
+    console.error('[payout] bulk clear failed', e);
+    showToast('Bulk Clear stopped after ' + done + ' trip(s): ' + (e && e.message || e), 'error', 6000);
+  }
+  _payoutSel.clear();
+  renderPayoutTable();
+}
+
+
 function initPayoutMatrix() {
   // Populate driver dropdown from already-loaded agents ref data
   const sel = $('#payout-driver-select');
@@ -6338,6 +6656,7 @@ function initPayoutMatrix() {
     sel.appendChild(opt);
   });
   if (currentVal) sel.value = currentVal;
+  wirePayoutTrips();
 
   // Populate Handover Line filter with hardcoded routes (once only)
   const zf = $('#payout-zone-filter');
@@ -6528,11 +6847,14 @@ async function loadPayoutOrders() {
   const zoneFilter = ($('#payout-zone-filter').value || '').trim();
 
   if (!driverId) { showToast('Select a driver first', 'warning'); return; }
+  const seq = ++_payoutLoadSeq;   // a newer load (e.g. a quick second preset click) wins
   _payoutDriverId = driverId;
   _payoutRows     = [];
+  _payoutSel      = new Set();
+  _payoutPage     = 0;
 
   $('#payout-status').textContent = 'Loading...';
-  $('#payout-body').innerHTML = '<tr><td colspan="9" class="empty-state">Loading...</td></tr>';
+  $('#payout-body').innerHTML = '<tr><td colspan="10" class="empty-state">Loading...</td></tr>';
   $('#payout-total-row').style.display = 'none';
 
   try {
@@ -6556,6 +6878,7 @@ async function loadPayoutOrders() {
     // ── 1+2. Areas (/deliveryAreas), live matrix (/config/shippingMatrix) and
     //        dated price versions — shared with the ⚙️ Edit Prices panel.
     await loadPayoutPricing();
+    fillPayoutBulkZones();
 
     // Fetch all delivery_confirm docs for this driver with status "Delivered"
     // Every Delivered confirm for this driver, paged (a bare limit(500) with no
@@ -6563,10 +6886,11 @@ async function loadPayoutOrders() {
     const snap = { docs: await fetchAllDocs('delivery_confirm',
       [where('agent_id', '==', driverId), where('status', 'in', PAYOUT_STATUSES)]) };
     snap.empty = snap.docs.length === 0;
+    if (seq !== _payoutLoadSeq) return;
 
     if (snap.empty) {
       $('#payout-status').textContent = 'No delivered or partially delivered orders found for this driver.';
-      $('#payout-body').innerHTML = '<tr><td colspan="9" class="empty-state">No delivered orders found</td></tr>';
+      $('#payout-body').innerHTML = '<tr><td colspan="10" class="empty-state">No delivered orders found</td></tr>';
       return;
     }
 
@@ -6591,45 +6915,41 @@ async function loadPayoutOrders() {
       console.warn('[payout] could not load existing /agent_payout entries:', e);
     }
 
-    // Build rows: apply date + zone filters, join handover_log, normalise order ID
-    const rows = [];
+    // Build rows: date filter first (from the key, no reads), then join
+    // handover_log + orders for the matching ones in parallel (PR 35: a wide
+    // range of 500+ orders used to take one serial round-trip per read).
+    // EVERY matching order is loaded — nothing is capped — so totals are exact.
+    const inRange = [];
     for (const dc of snap.docs) {
-      const d      = dc.data();
-      const docKey = dc.id;
-
       // Extract YYYY-MM-DD from docKey — format: "1444154972_2026-05-26"
-      const dateMatch = docKey.match(/_(\d{4}-\d{2}-\d{2})$/);
+      const dateMatch = dc.id.match(/_(\d{4}-\d{2}-\d{2})$/);
       const dateStr   = dateMatch ? dateMatch[1] : '';
-
-      // Date range filter (lexicographic YYYY-MM-DD comparison)
       if (dateFrom && dateStr && dateStr < dateFrom) continue;
       if (dateTo   && dateStr && dateStr > dateTo)   continue;
-
+      inRange.push({ dc, dateStr });
+    }
+    $('#payout-status').textContent = 'Loading ' + inRange.length + ' order(s)...';
+    const built = await mapLimit(inRange, 25, async ({ dc, dateStr }) => {
+      const d      = dc.data();
+      const docKey = dc.id;
       // Fetch zone_name from handover_log (same docKey used as backlink)
       let zoneName = '';
       try {
         const hSnap = await getDoc(doc(db, 'handover_log', docKey));
         if (hSnap.exists()) zoneName = hSnap.data().zone_name || '';
       } catch(e) { /* non-fatal */ }
-
       // Handover Line filter (client-side)
-      if (zoneFilter && zoneName !== zoneFilter) continue;
+      if (zoneFilter && zoneName !== zoneFilter) return null;
 
-      // Fetch order total — orders doc ID is Shopify's internal long ID (e.g. 6784571605300).
-      // The barcode number lives inside the document as shopifyOrderName = "#B260136718".
+      // Order total — orders doc ID is Shopify's internal long ID; the barcode
+      // number lives inside the document as shopifyOrderName = "#B260136718".
       let orderTotal = 0;
       const orderId     = d.order_id || docKey.replace(/_\d{4}-\d{2}-\d{2}.*$/, '');
       const shopifyName = /^\d+$/.test(orderId) ? '#B' + orderId : orderId;
       try {
-        const orderQ     = query(
-          collection(db, 'orders'),
-          where('shopifyOrderName', '==', shopifyName),
-          limit(1)
-        );
-        const orderQSnap = await getDocs(orderQ);
+        const orderQSnap = await getDocs(query(collection(db, 'orders'), where('shopifyOrderName', '==', shopifyName), limit(1)));
         if (!orderQSnap.empty) {
           const od = orderQSnap.docs[0].data();
-          // Robust total mapping — try every known field name variation
           const candidates = [od.total_price, od.totalPrice, od.total, od.order_total,
                               od.orderTotal, od.totalAmount, od.total_amount, od.amount];
           for (const c of candidates) {
@@ -6655,7 +6975,6 @@ async function loadPayoutOrders() {
         saved:      false,
         savedDocId: null
       };
-
       // Hydrate from existing /agent_payout if this order was already saved
       const prior = existingByDocKey.get(docKey);
       if (prior) {
@@ -6667,14 +6986,15 @@ async function loadPayoutOrders() {
         row.extraFees  = parseFloat(prior.data.extra_fees)   || 0;
         row.fee        = parseFloat(prior.data.shipping_fee) || (row.baseFee + row.extraFees);
       }
-
-      rows.push(row);
-    }
+      return row;
+    });
+    const rows = built.filter(Boolean);
+    if (seq !== _payoutLoadSeq) return;   // superseded by a newer load
 
     _payoutRows = rows;
     if (!rows.length) {
       $('#payout-status').textContent = 'No orders match the selected filters.';
-      $('#payout-body').innerHTML = '<tr><td colspan="9" class="empty-state">No orders match filters</td></tr>';
+      $('#payout-body').innerHTML = '<tr><td colspan="10" class="empty-state">No orders match filters</td></tr>';
       return;
     }
     const savedCount = rows.filter(r => r.saved).length;
@@ -6705,7 +7025,15 @@ function renderPayoutTable() {
       '<option value="' + escapeHtml(a.areaId) + '">' + escapeHtml(a.name) + '</option>'
     ).join('');
 
-  $('#payout-body').innerHTML = _payoutRows.map((r, idx) => {
+  // PR 35: search + pagination. Only the current page is rendered, but every
+  // loaded row stays in _payoutRows, so fees and totals always cover them all.
+  const shown = payoutVisibleIdx();
+  const pages = Math.max(1, Math.ceil(shown.length / _payoutPageSize));
+  if (_payoutPage > pages - 1) _payoutPage = pages - 1;
+  const pageIdx = shown.slice(_payoutPage * _payoutPageSize, (_payoutPage + 1) * _payoutPageSize);
+  $('#payout-body').innerHTML = !pageIdx.length
+    ? '<tr><td colspan="10" class="empty-state">' + (_payoutRows.length ? 'No order matches “' + escapeHtml(_payoutSearch) + '”' : 'No orders') + '</td></tr>'
+    : pageIdx.map((idx) => { const r = _payoutRows[idx];
     const rowLocked = r.saved && !canResave;
 
     // From / To zone cells
@@ -6738,7 +7066,8 @@ function renderPayoutTable() {
         '" style="font-size:11px;padding:5px 12px;">💾 Save</button></td>';
     }
 
-    return '<tr' + (r.saved ? ' style="background:#f0fdf4;"' : '') + '>' +
+    return '<tr data-key="' + escapeHtml(r.docKey) + '"' + (r.saved ? ' style="background:#f0fdf4;"' : '') + '>' +
+      '<td class="sel"><input type="checkbox" class="payout-sel" data-key="' + escapeHtml(r.docKey) + '"' + (_payoutSel.has(r.docKey) ? ' checked' : '') + ' aria-label="select ' + escapeHtml(r.order_id) + '"></td>' +
       '<td class="mono">' + escapeHtml(r.order_id) +
         (r.status === 'Partially Delivered' ? ' <span class="badge b-pending" title="Partially delivered — full trip fee">Partial</span>' : '') + '</td>' +
       '<td>' + escapeHtml(r.date) + '</td>' +
@@ -6790,6 +7119,8 @@ function renderPayoutTable() {
   _payoutRows.forEach((_, idx) => refreshRowFee(idx));
   updatePayoutTotal();
   refreshSaveAllButton();
+  renderPayoutPager(shown.length, pages);
+  refreshPayoutBulkBar();
 }
 
 /** Saved trip that nobody has edited in this session: show its stored fee
@@ -6845,9 +7176,13 @@ function recomputeRowFee(idx) {
 }
 
 function updatePayoutTotal() {
+  // Always over EVERY loaded order in the range (all pages), never one page.
   const total = _payoutRows.reduce((s, r) => s + (r.fee || 0), 0);
+  const saved = _payoutRows.filter(r => r.saved);
+  const savedTotal = saved.reduce((s, r) => s + (r.fee || 0), 0);
   const el    = $('#payout-total-row');
-  el.textContent   = 'Total Shipping Fees: ' + total.toFixed(2) + ' EGP';
+  el.textContent   = 'Total Shipping Fees: ' + total.toFixed(2) + ' EGP · ' + _payoutRows.length + ' order(s), ' +
+    saved.length + ' saved (' + savedTotal.toFixed(2) + ' EGP)';
   el.style.display = _payoutRows.length ? '' : 'none';
 }
 
@@ -7037,6 +7372,7 @@ async function init() {
     try {
       // Re-fetch user doc to verify still active + role intact
       const snap = await getDoc(doc(db, 'users', s.passcode));
+      if (!snap.exists() && snap.metadata.fromCache) throw Object.assign(new Error('offline'), { code: 'unavailable' });
       if (snap.exists()) {
         const u = snap.data();
         if (ADMIN_ROLES.includes(u.role) && u.status !== 'inactive') {
@@ -7056,7 +7392,16 @@ async function init() {
       clearSession();
       hideLoader();
     } catch (e) {
-      console.warn('[session restore]', e?.message);
+      console.warn('[session restore]', e?.code, e?.message);
+      // PR 35: a dropped connection while reloading is not a logout. Keep the
+      // stored session and open the app; Firestore rules still gate every read
+      // and the revoke watch ends the session if the server really revoked it.
+      if (['unavailable', 'deadline-exceeded', 'failed-precondition'].includes(e?.code) && ADMIN_ROLES.includes(s.role)) {
+        session = s;
+        startRevokeWatch();
+        await bootApp();
+        return;
+      }
       clearSession();
       hideLoader();
     }

@@ -485,8 +485,9 @@ let lastScanned  = '';
 let lastScannedAt= 0;
 let audioCtx     = null;
 
-// ── Session expiry — exactly 60 minutes from login ────────────────────────────
-const SESSION_DURATION_MS = 60 * 60 * 1000;
+// ── Session expiry — 12 hours from login (a full shift; PR 35, was 60 minutes).
+// Deactivation / passcode changes still end a session within 2 min (revoke watch).
+const SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
 let _sessionExpiryTimer  = null;
 
 function scheduleSessionExpiry() {
@@ -663,14 +664,14 @@ try {
       if (!uidMatch && !emailMatch) staleForAuthUser = true;
     }
     if ((parsed.loginTs && (Date.now() - parsed.loginTs) > SESSION_DURATION_MS) || staleForAuthUser) {
-      // Expired (>60 min) OR belongs to a different signed-in user — clear and
+      // Expired (>12 h) OR belongs to a different signed-in user — clear and
       // stay on the login screen (tryClaimAutoLogin below rebuilds if possible).
       localStorage.removeItem(HS_KEY);
       localStorage.removeItem(HO_KEY);
     } else {
       session = parsed;
       // Online: sessions restored from the pre-parity build carry no loginTs —
-      // start their 60-minute clock now rather than letting them never expire.
+      // start their 12-hour clock now rather than letting them never expire.
       if (!session.loginTs) { session.loginTs = Date.now(); try { localStorage.setItem(HS_KEY, JSON.stringify(session)); } catch(e) {} }
       // Keep the revoke watch armed after a reload (all sessions are real users).
       // (deferred: the watch's state is declared further down this module)
@@ -805,24 +806,48 @@ async function handleForgotPasscode() {
    The Web SDK gets no server push on revoke, so we force a token refresh on an
    interval; the first refresh after revoke throws → force logout. Since Step 6a
    every session is a real Auth user, so the watch arms for all of them. ======*/
-const REVOKE_CHECK_MS = 120000; // 2 min — how fast a server-side revoke is caught
+const REVOKE_CHECK_MS = Number(window.__bloomRevokeCheckMs) || 120000; // 2 min (test hook)
+// PR 35: only these refresh errors mean the session is really over (account
+// disabled, tokens revoked by a deactivation / passcode change, user deleted).
+// Anything else — no network after the laptop slept, timeouts, a closed lid —
+// is transient: keep the user signed in and try again on the next tick.
+const AUTH_SESSION_DEAD = ['auth/user-disabled', 'auth/user-token-expired', 'auth/user-not-found', 'auth/invalid-user-token'];
 let _revokeWatch = null;
+let _authCheckBusy = false;
+async function checkAuthSession() {
+  const u = auth.currentUser;
+  if (!u || u.isAnonymous || _authCheckBusy || !session) return;
+  _authCheckBusy = true;
+  try {
+    await u.getIdToken(true); // silent refresh; throws if revoked / disabled / offline
+  } catch (e) {
+    const code = (e && e.code) || '';
+    if (AUTH_SESSION_DEAD.includes(code)) {
+      console.warn('[revoke-watch] session ended by the server:', code);
+      stopRevokeWatch();
+      forceSessionEnded();
+    } else {
+      console.info('[revoke-watch] token refresh skipped (transient):', code || e);
+    }
+  } finally { _authCheckBusy = false; }
+}
 function startRevokeWatch() {
   stopRevokeWatch();
-  _revokeWatch = setInterval(async () => {
-    const u = auth.currentUser;
-    if (!u || u.isAnonymous) return;
-    try {
-      await u.getIdToken(true); // forces refresh → throws if revoked / disabled
-    } catch (e) {
-      console.warn('[revoke-watch] token refresh failed → forcing logout:', e?.code);
-      stopRevokeWatch();
-      forceLogoutForUserDeactivation('inactive');
-    }
-  }, REVOKE_CHECK_MS);
+  _revokeWatch = setInterval(checkAuthSession, REVOKE_CHECK_MS);
 }
 function stopRevokeWatch() {
   if (_revokeWatch) { clearInterval(_revokeWatch); _revokeWatch = null; }
+}
+// Back from sleep / back online: refresh the token quietly right away.
+window.addEventListener('online', () => { if (_revokeWatch) checkAuthSession(); });
+/** The server ended this session (not a deactivation read): neutral message. */
+function forceSessionEnded() {
+  if (_forceLogoutInProgress || !session) return;
+  _forceLogoutInProgress = true;
+  stopUserStatusHeartbeat();
+  handleLogout();
+  _forceLogoutInProgress = false;
+  showToast('Your session has ended — please sign in again.', 'warning', 6000);
 }
 
 // ── A3 (session drain): backfill claims onto a RESTORED session ───────────────
@@ -918,7 +943,10 @@ function startUserStatusHeartbeat() {
   stopUserStatusHeartbeat();
   if (!session || !session.passcode) return;
   
-  _userHeartbeatUnsubscribe = onSnapshot(doc(db, 'users', session.passcode), async (snap) => {
+  _userHeartbeatUnsubscribe = onSnapshot(doc(db, 'users', session.passcode), { includeMetadataChanges: true }, async (snap) => {
+    // PR 35: a snapshot served from the local cache (offline, just woke from
+    // sleep, reconnecting) is not a confirmation — wait for the server.
+    if (snap.metadata.fromCache) return;
     if (!snap.exists()) {
       // Guard against the user_id-shadowing bug: an email session whose stored
       // passcode is actually the Auth UID points at a non-existent doc. Re-resolve
@@ -996,6 +1024,7 @@ function forceLogoutForUserDeactivation(reason /* 'inactive' | 'missing' */) {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && session && session.passcode) {
     checkUserStatusOnce();
+    if (_revokeWatch) checkAuthSession();   // quiet token refresh after sleep
   }
 });
 
@@ -1119,7 +1148,7 @@ async function bootApp() {
     // localStorage but the user was deactivated since they last logged in.
     startUserStatusHeartbeat();
     checkUserStatusOnce();
-    scheduleSessionExpiry(); // arm exact 60-minute logout timer
+    scheduleSessionExpiry(); // arm the 12-hour logout timer
     // Attach the real-time zones listener. Any zone change made in admin.html
     // (activate, deactivate, rename, price update) will reach this staff device
     // within < 1 second — no polling timer needed.
