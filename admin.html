@@ -781,8 +781,8 @@
           <div class="panel-head"><div class="panel-title">Driver Performance</div><div class="panel-sub" style="margin-top:0;">Top drivers ranked by deliveries (within the selected period).</div></div>
           <div class="table-wrap"><div class="table-scroll">
             <table class="data" id="driver-perf-table">
-              <thead><tr><th>Driver</th><th>Branch</th><th>Delivered</th><th>Returned</th><th>Other Failed</th><th>Avg Time (min)</th><th>Fastest (min)</th><th>On Time %</th><th>Revenue (EGP)</th></tr></thead>
-              <tbody id="driver-perf-body"><tr><td colspan="9" class="empty-state">Loading...</td></tr></tbody>
+              <thead><tr><th>Driver</th><th>Branch</th><th title="Delivered (incl. partial) out of all orders assigned to the driver in the period">Delivered / Assigned<br><span style="font-weight:500">سلم من أصل</span></th><th>Delivered</th><th>Returned</th><th>Other Failed</th><th>Avg Time (min)</th><th>Fastest (min)</th><th>On Time %</th><th>Revenue (EGP)</th></tr></thead>
+              <tbody id="driver-perf-body"><tr><td colspan="10" class="empty-state">Loading...</td></tr></tbody>
             </table>
           </div></div>
         </div>
@@ -3969,8 +3969,9 @@ function renderDriverPerf(rows) {
   const groups = {};
   rows.forEach(r => {
     const k = r.agent_id || 'unknown';
-    if (!groups[k]) groups[k] = { id:k, name:r.agent_name, store_id:r.store_id, delivered:0, returned:0, otherFailed:0, durs:[], revenue:0, onTime:0, sla:0 };
+    if (!groups[k]) groups[k] = { id:k, name:r.agent_name, store_id:r.store_id, assigned:0, delivered:0, returned:0, otherFailed:0, durs:[], revenue:0, onTime:0, sla:0 };
     const g = groups[k];
+    g.assigned++;   // every live handover to this driver (voided / moved-away excluded upstream)
     if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
       g.delivered++;
       if (typeof r.duration_minutes === 'number') g.durs.push(r.duration_minutes);
@@ -3981,14 +3982,18 @@ function renderDriverPerf(rows) {
   });
   const list = Object.values(groups).sort((a,b) => b.delivered - a.delivered);
   const tbody = $('#driver-perf-body');
-  if (list.length === 0) { tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No data</td></tr>'; return; }
+  if (list.length === 0) { tbody.innerHTML = '<tr><td colspan="10" class="empty-state">No data</td></tr>'; return; }
   tbody.innerHTML = list.map(g => {
     const avg = g.durs.length ? Math.round(g.durs.reduce((a,b)=>a+b,0)/g.durs.length) : null;
     const fastest = g.durs.length ? Math.min(...g.durs) : null;
     const otp = g.sla ? Math.round(g.onTime/g.sla*100) : null;
+    const rate = g.assigned ? Math.round(g.delivered / g.assigned * 100) : 0;
     return `<tr>
       <td>${escapeHtml(g.name)} <span class="mono" style="color:var(--muted);font-size:11px">${escapeHtml(g.id)}</span></td>
       <td>${escapeHtml(_storesMap[g.store_id]?.name || g.store_id)}</td>
+      <td class="perf-completion" data-agent="${escapeHtml(g.id)}" data-delivered="${g.delivered}" data-assigned="${g.assigned}" style="white-space:nowrap">
+        <strong>${g.delivered}</strong> / ${g.assigned} · ${rate}%
+        <div dir="rtl" style="font-size:11px;color:var(--muted)">سلم ${g.delivered} من أصل ${g.assigned}</div></td>
       <td>${g.delivered}</td>
       <td>${g.returned}</td>
       <td>${g.otherFailed}</td>
@@ -4420,7 +4425,7 @@ async function generateReport() {
       // which never receives the matrix fees → payroll always showed 0.
       // Now we override delivFees from /agent_payout per agent_id.
       // ───────────────────────────────────────────────────────────────────────
-      headers = ['Driver','Branch','Deliveries','Returned','Agent Share (EGP)','Transfers','Transfer Fees (EGP)','Total (EGP)','Avg Time'];
+      headers = ['Driver','Branch','Assigned','Deliveries','Delivered / Assigned (سلم من أصل)','Returned','Agent Share (EGP)','Transfers','Transfer Fees (EGP)','Total (EGP)','Avg Time'];
 
       // Fetch transfers AND saved payouts in parallel
       const [transfers, payoutFeesByAgent] = await Promise.all([
@@ -4441,6 +4446,7 @@ async function generateReport() {
             id:           agent_id,
             name:         agent_name || _agentsMap[agent_id]?.name || agent_id,
             store:        _storesMap[storeId]?.name || storeId,
+            assigned:     0,
             deliv:        0,
             ret:          0,
             delivFees:    0,
@@ -4455,6 +4461,7 @@ async function generateReport() {
       // 1) Aggregate delivery COUNTS only (avg duration too). Fees come from /agent_payout.
       rows.forEach(r => {
         const x = _ensureDriver(r.agent_id || 'unknown', r.agent_name, r.store_id);
+        x.assigned++;
         if (r.status === 'Delivered' || r.status === 'Partially Delivered') {
           x.deliv++;
           if (typeof r.duration_minutes === 'number') x.durs.push(r.duration_minutes);
@@ -4490,7 +4497,9 @@ async function generateReport() {
           return [
             x.name + ' (' + x.id + ')',
             x.store,
+            x.assigned,
             x.deliv,
+            x.assigned ? ('سلم ' + x.deliv + ' من أصل ' + x.assigned + ' (' + Math.round(x.deliv / x.assigned * 100) + '%)') : '—',
             x.ret,
             x.delivFees.toFixed(2),
             x.transfers,
