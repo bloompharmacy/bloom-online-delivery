@@ -1463,6 +1463,42 @@ async function loadRules() {
     await A.ctx.close();
   }
 
+  // ---------------- PR 33: Handover "Yesterday" quick button ----------------
+  {
+    const yd = new Date(Date.now() - 24 * 3600 * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    const yLocal = `${yd.getFullYear()}-${pad(yd.getMonth() + 1)}-${pad(yd.getDate())}`;
+    const YT = admin.firestore.Timestamp.fromDate(yd);
+    const YID = "260188001", YKEY = `260188001_${yd.toISOString().split("T")[0]}`;
+    await db.doc(`handover_log/${YKEY}`).set({order_id: YID, store_id: "Online", agent_id: "DRV3", zone_name: "Line 1", status: "Delivered", handover_ts: YT, handover_by: "staff1"});
+    await db.doc(`delivery_confirm/${YKEY}`).set({order_id: YID, agent_id: "DRV3", store_id: "Online", status: "Delivered", amount_collected: 133,
+      payment_method: "Cash", confirm_ts: YT, handover_ref: YKEY});
+    const H = await newPage(browser);
+    await H.page.goto(ORIGIN + "handover.html");
+    await ready(H.page, "handover.html");
+    await H.page.fill("#username-input", "staff1"); await H.page.fill("#passcode-input", "3333");
+    await H.page.click("#unlock-btn");
+    ok(await waitFor(() => visible(H.page, "#main-app")), "yesterday: staff opens handover");
+    ok(await H.page.evaluate(() => document.getElementById("tab-settle-btn").textContent.trim() === "💰 Settlement"), "yesterday: Settlement tab label is English-only");
+    await H.page.click("#tab-history-btn");
+    ok(await H.page.evaluate(() => { const t = new Date(), p = (n) => String(n).padStart(2, "0"); return document.getElementById("h-from").value === `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`; }), "yesterday: History still defaults to today");
+    await waitFor(() => H.page.evaluate(() => [...document.querySelectorAll("#h-agent option")].some((o) => o.value === "DRV3")));
+    await H.page.selectOption("#h-agent", "DRV3");
+    await H.page.click("#btn-h-yesterday");
+    ok(await H.page.evaluate((y) => document.getElementById("h-from").value === y && document.getElementById("h-to").value === y, yLocal), "yesterday: History From/To set to yesterday");
+    ok(await waitFor(() => H.page.evaluate((k) => !!document.querySelector(`#history-list .history-item[data-id="${k}"]`), YKEY)), "yesterday: History loads yesterday's records automatically");
+    ok(await H.page.evaluate(() => [...document.querySelectorAll("#history-list .history-item")].every((it) => !it.dataset.id.includes(new Date().toISOString().split("T")[0]) || it.dataset.id.includes("_r"))), "yesterday: today's keys not listed");
+    await H.page.click("#tab-settle-btn");
+    await waitFor(() => H.page.evaluate(() => [...document.querySelectorAll("#stl-agent option")].some((o) => o.value === "DRV3")));
+    await H.page.selectOption("#stl-agent", "DRV3");
+    await H.page.click("#btn-stl-yesterday");
+    ok(await H.page.evaluate((y) => document.getElementById("stl-from").value === y && document.getElementById("stl-to").value === y, yLocal), "yesterday: Settlement dates set to yesterday");
+    ok(await waitFor(() => H.page.evaluate((k) => !!document.querySelector(`.stl-row[data-key="${k}"]`), YKEY)), "yesterday: Settlement loads yesterday's unsettled orders automatically");
+    ok(H.errors.length === 0, "yesterday: no page errors " + H.errors.join(" | "));
+    await H.ctx.close();
+    await db.doc(`delivery_confirm/${YKEY}`).delete(); await db.doc(`handover_log/${YKEY}`).delete();
+  }
+
   // ---------------- BULK REASSIGN / DELETE UNDELIVERED (PR 25) ----------------
   {
     const today = new Date().toISOString().split("T")[0];
